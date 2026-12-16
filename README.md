@@ -1,0 +1,529 @@
+# Warrant Desk
+
+Warrant Desk is a compliance operator for confidential USDC on Stellar. People and businesses hold and pay in USDC whose balances and transfer amounts are encrypted on-chain. Lawful access still exists, but only under these conditions:
+
+- **No single party can decrypt.** The auditor key is split 2-of-3 between independent custodians. Nobody holds it whole, the operator included.
+- **Access needs a warrant.** An accredited authority files a warrant for one account over one period. Two custodians must approve it before anything is disclosed.
+- **Everything is on the record.** Warrants, votes, disclosures, refusals, rule changes and the deny list are public on-chain. Account holders are told who looked at their money, when and under what instrument. Sealed warrants are unsealed when their embargo ends.
+- **Holders never depend on the operator.** Each holder's keys come from their passkey. Their balance can be rebuilt from the chain and the public event archive.
+
+It is built on the OpenZeppelin confidential token (`stellar-confidential` v0.8.0) and OpenZeppelin smart accounts (`stellar-accounts` v0.8.0). It runs on Stellar testnet today.
+
+---
+
+## Contents
+
+1. [Parties](#parties)
+2. [System overview](#system-overview)
+3. [On-chain contracts](#on-chain-contracts)
+4. [Off-chain services](#off-chain-services)
+5. [Key flows](#key-flows)
+6. [Cryptography](#cryptography)
+7. [Trust model](#trust-model)
+8. [Known limitations](#known-limitations)
+9. [Repository layout](#repository-layout)
+10. [Running it](#running-it)
+11. [Testnet deployment](#testnet-deployment)
+12. [Status](#status)
+
+---
+
+## Parties
+
+| Party | What they do | How they are onboarded |
+|---|---|---|
+| **Holder** (person) | Holds and sends confidential USDC; sees every warrant about their account | Signs up with email and a passkey; verifies once with Self (a zero-knowledge proof from their passport or ID card chip) |
+| **Business** | Pays salaries and suppliers confidentially | An officer signs up and verifies with Self; the operator's compliance desk checks the registration; the business gets its own account |
+| **Authority** (tax authority, financial regulator, court) | Files warrants within its jurisdiction and receives disclosures | Invited by the operator; accredited on-chain by 2 of 3 custodians after a timelock |
+| **Custodian** | Holds one share of the auditor key, runs a node, votes on warrants and governance | Seated by the operator; at least two of three must be independent of it |
+| **Operator** | Runs onboarding, identity verification, the archive and the relayer; proposes changes | Holds the registry's operator role and the policy's KYC and compliance roles |
+| **Public** | Reads the transparency log and checks disclosures | No account needed |
+
+Law enforcement is deliberately not a requester kind in the default rules. Police reach an account through a court, which files as `Court`.
+
+---
+
+## System overview
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    W[Web app<br/>passkey · PRF keys · prover]
+  end
+  subgraph Operator
+    A[API<br/>auth · KYC · archive · notices · relayer]
+    P[(Postgres)]
+  end
+  subgraph Custodians
+    N1[Node seat 1]
+    N2[Node seat 2]
+    N3[Node seat 3]
+  end
+  S[Self<br/>passport ZK proofs]
+  subgraph Stellar
+    T[wd-token<br/>confidential USDC]
+    PO[wd-policy<br/>KYC gate · deny list · limits]
+    R[wd-registry<br/>council · rules · warrants · log]
+    V[wd-verifier<br/>UltraHonk keys]
+    F[wd-account-factory]
+    AC[passkey accounts]
+    WV[wd-webauthn]
+  end
+  W -- session, relay --> A
+  W -- disclosure requests --> N1 & N2 & N3
+  A --> P
+  A <-- webhooks --> S
+  A -- fee-paid transactions --> Stellar
+  A -- getEvents --> Stellar
+  N1 & N2 & N3 -- getEvents, attest, refuse --> R
+  N1 <-. signed, sealed dealings .-> N2 <-. .-> N3
+  T --> PO & V & R
+  AC --> WV
+  F --> AC
+```
+
+Four layers:
+
+1. **Contracts** hold every rule that matters: who may hold the token, who the auditor is, who may file what, and what was disclosed.
+2. **The API** is the operator's service. It handles sign-up, identity verification, an archive of every contract event, holder notices, and a relayer that pays fees for users.
+3. **Custodian nodes** are run by the custodians. They generate and hold the auditor key shares and answer disclosure requests for approved warrants.
+4. **The web app** is where people work. Passkeys sign in, sign transactions and derive the confidential-token keys. Proofs are generated in the browser.
+
+---
+
+## On-chain contracts
+
+All contracts are in `contracts/` (soroban-sdk 28). Every contract has unit tests (`cargo test`).
+
+### `wd-token`: confidential USDC
+
+An OpenZeppelin `ConfidentialToken` over Circle's testnet USDC (SEP-41), with Warrant Desk hooks:
+
+- **Fails closed.** Without a policy contract, every entry point reverts.
+- **Designated auditor.** `register` accepts only auditor id 1, whose key is the council's group key. Until the council has formed, no account can register.
+- **Eligibility.** Every account named in an operation must pass `wd-policy`.
+- **Tier limits** on public amounts: deposits count against the credited account's monthly limit, and withdrawals against the debited account's. An account that has not been verified is on the open tier, 500 USDC each way a month. Transfer amounts are hidden and cannot be limited.
+- **No spender delegation and no clawback** in this deployment.
+
+Operations: `register`, `deposit`, `merge`, `withdraw`, `confidential_transfer`. Each proof-carrying operation is checked by `wd-verifier`.
+
+### `wd-verifier`
+
+UltraHonk verification keys for the register, withdraw and transfer circuits, fixed in the constructor. Keys cannot be added or replaced (error `400`): a replaceable key would let someone accept forged proofs. The keys are OpenZeppelin's, rebuilt byte for byte with the pinned toolchain (`circuits/oz`, `scripts/build-circuits.sh`).
+
+### `wd-policy`: the eligibility gate
+
+- `set_verified(account, kind, tier, country)` is called by the KYC service after an approved review.
+- `revoke` is called by the KYC service. The former record is kept, so jurisdiction checks still work for past periods.
+- `deny` and `undeny` are called by the compliance desk. The reason is public.
+- `set_limits` sets monthly limits per tier: basic is 1,000 USDC, full is unlimited. An account that has never been verified is limited to 500 USDC each way a month.
+- `is_authorized` is what the token calls on every operation. A denied or revoked account is refused. Any other account may transact within its tier limit.
+
+Only the party kind, tier and country are stored. The country is public on purpose: the registry uses it so that only an account's own country's authorities can file about it.
+
+### `wd-registry`: council, rules, warrants and the public record
+
+- **Council.**
+  - The operator seats three custodians, and each accepts with its own account.
+  - Each node posts its public key share `K_i = k_i·H`.
+  - The contract checks the three shares lie on one line (`K3−K2 = K2−K1 ≠ O`) and derives the group key `K = 2K1−K2`.
+  - It registers `K` as the token's auditor key and activates. It refuses to activate with fewer than two independent custodians.
+  - The auditor key cannot be registered or rotated any other way (error `306`).
+- **Resharing.** `ReplaceCustodian` and `RefreshShares` move the council to `Resharing`. New shares must reproduce the same group key (error `328`), so the auditor key never changes.
+- **Governance.**
+  - The operator or a custodian proposes; two custodians approve; the change executes after its timelock.
+  - Timelocks: scope rules 7 days, custodian change 7 days. Accreditation is 0 on this demo deployment so an approved authority can be executed at once. Restore that parameter to 2 days before offering the product to users. The authority checklist says so.
+  - Actions: `SetProfile`, `AssignCountry`, `AccreditRequester`, `ReplaceCustodian`, `RefreshShares`. Authorities can be suspended.
+- **Scope rules.**
+  - A profile maps each requester kind to a maximum window, a maximum embargo and an expiry. Countries are assigned profiles.
+  - Baseline rules:
+    - tax authority: 366 days, no embargo;
+    - financial regulator: 366 days, 90-day embargo;
+    - court: 1,830 days, 180-day embargo.
+- **Warrants.**
+  - `file_warrant` checks:
+    - accreditation and suspension;
+    - that the subject is verified and in the requester's country;
+    - that the requester kind is permitted;
+    - the window and embargo limits;
+    - that a document hash is present.
+  - It either files the warrant or records a refusal with its reason code.
+  - A sealed warrant commits to `sha256(xdr(subject) ‖ salt)` and must carry an embargo.
+  - Each warrant records a fresh X25519 `delivery_key`. Disclosures are encrypted to it, so only the filing authority can read them.
+  - Two custodian votes approve or reject a warrant.
+  - Each node records `attest_disclosure(scope_hash, partials_hash, event_count)`. When two nodes attest the same scope, the warrant is `Disclosed`.
+  - `reveal_subject` opens a sealed warrant. If the revealed subject turns out to be outside the requester's jurisdiction, the violation is recorded publicly.
+  - Nodes record refusals with `log_refusal`.
+
+Error codes are `300–328`. Every state change emits an event, and those events are the transparency log.
+
+### Passkey accounts: `wd-webauthn`, `wd-account`, `wd-account-factory`
+
+- **`wd-webauthn`** is a stateless, non-upgradeable OpenZeppelin `Verifier` for secp256r1 WebAuthn signatures. It requires user verification and is shared by every account.
+- **`wd-account`** is an OpenZeppelin `SmartAccount`.
+  - Its constructor creates one `Default` rule named `owner` whose signer is `External(wd-webauthn, p256_key ‖ credential_id)`.
+  - The owner can add devices, add rules scoped to one contract, and attach policies.
+  - No operator key can act for an account.
+- **`wd-account-factory`** deploys accounts at `contract_id(factory, sha256(salt ‖ key))`.
+  - The address follows from the passkey, so the API knows it as soon as the passkey is registered.
+  - Nobody can take that address with a different key.
+  - People use a zero salt; organizations use `sha256("org:" ‖ org_id)`.
+
+A passkey signs `sha256(xdr(AuthDigestPreimage{account, signature_payload, context_rule_ids}))`. That binds each signature to one account, one authorization entry and one choice of rules.
+
+---
+
+## Off-chain services
+
+### API (`apps/api`): operator service
+
+Built with Fastify 5 on Postgres.
+
+| Area | What it does |
+|---|---|
+| **Sign-up and sessions** | Email one-time codes, then a WebAuthn passkey (PRF extension requested). Sessions are an HTTP-only cookie whose token is stored hashed. Invitations onboard staff of authorities, custodians and the operator. An invitation is emailed when SMTP is set up, and its link is always shown to the inviter. The link works only for the invited email |
+| **Identity verification** | People: a Self session (Pre-KYC flow: 18 or over, OFAC screening, issuing country revealed; nothing else). Only the Svix-signed `verification.completed` webhook approves, because only it carries Self's nullifier, which is unique so one document verifies one account. Sessions are also polled so the person sees progress. Businesses: an owner or admin who is verified submits the registration, and the operator's compliance desk approves or returns it with a note. Approval calls `set_verified(account, kind, tier, country)` once the account is live; people are basic tier in their document's issuing country, businesses full tier in their country of registration |
+| **Accounts** | Records a person's account when their first passkey is registered and deploys it through the relayer. When a deployed account has an approved verification, writes it to the policy contract. Organization accounts are created on request by an owner or admin |
+| **Relayer** | `POST /relay/prepare` simulates a call and returns the authorization entries to sign. `POST /relay/submit` re-simulates with the signed entries (enforcing them), checks the fee, signs as a channel account, submits and waits |
+| **Officers' access** | The officer who creates an organization's account can let other owners, admins and officers sign for it. Their browser adds context rules to the account, scoped to the contracts the organization uses (the token and USDC for a business, the registry otherwise), each holding only the other officer's passkey. For a business, it also seals the account's spending key to that officer's passkey sealing key, which is X25519 derived from the passkey's PRF. The API records the access only after checking the rules on-chain, and forgets it only once no rule holds the officer's passkey. Officers given access cannot call the account itself, so they cannot add, remove or change signers |
+| **Ledger upkeep** | Every six hours, checks the time to live of each contract instance, each contract's code, the passkey account code and every deployed account. It restores anything archived and extends anything due to expire within 30 days, out to 90 days, paid by the relayer's channels. The operator console shows the entries nearest to expiring. Measured on testnet: 90 days for the whole deployment costs about 470 XLM, almost all of it rent on contract code |
+| **Archive** | Pages every Warrant Desk contract's events from RPC into Postgres, along with the proof payload each token operation carried. Events are kept forever, beyond RPC retention |
+| **Notices** | Turns registry events into holder and organization notices (in-app and email): warrant filed (named subjects only), approved, rejected, disclosed, and sealed subject revealed |
+| **Public endpoints** | `/public/log`, `/public/warrants/:id` and `/public/council` for the transparency log. `/archive/...` serves raw events for wallet recovery and auditors |
+| **Operator console** | Create organizations, send invitations, read the audit log |
+
+**What the relayer will pay for.** It pays fees but never acts as an authorizer:
+
+- It refuses any call that would need one of its own accounts to authorize (source-account credentials).
+- It only sponsors:
+  - token operations;
+  - registry operations by authorities and custodians;
+  - `factory.create`;
+  - management calls on accounts the user controls.
+- Limits: a 500-transaction daily allowance per user, and a 5 XLM fee cap per call.
+- Channel accounts are locked with Postgres advisory locks, so several API instances can share them.
+- Every relayed transaction is recorded in `relayed_transactions`.
+
+Measured on testnet: deploying an account costs 0.026 XLM, and a passkey-signed account call 0.052 XLM.
+
+### Custodian node (`apps/node`): one per seat
+
+Each custodian runs a node. It keeps its key share encrypted at rest (AES-256-GCM under `STATE_KEY`, written atomically). Everything it does is decided from chain state:
+
+- **Key generation and resharing.**
+  - Rounds come from the registry's phase, epoch and seat holders, so nodes agree on them without coordinating.
+  - Every dealer serves `GET /dkg/:round/dealing/:seat`. The response holds the dealer's Feldman commitments and the recipient's share, sealed to the recipient's node key (X25519 derived from its on-chain ed25519 address) and signed by the dealer's node key.
+  - Receivers verify the signature, the Feldman equation and, when resharing, that the dealer reshared its own current share (`C0 = λ·K_dealer`).
+  - The registry is the referee: shares built from inconsistent commitments are not on one line, and it refuses them.
+  - When a seat is replaced, the two remaining holders deal.
+- **Its own event index.** The node reads the token's withdrawals and transfers from RPC itself and never uses the operator's archive for scope. If it multiplied whatever points it was handed, it would be a decryption oracle for accounts outside the warrant. A node that starts after RPC retention fills the gap from both peers, and only with entries they report identically.
+- **Disclosure.** `POST /warrants/:id/disclosure` works only for an approved, unexpired warrant whose authority is not suspended.
+  - **Scope.** The subject's withdrawals, plus transfers in either direction, closed in `[from, to)`.
+  - **Timing.** Disclosure is possible only after the period has closed and settled, so a warrant cannot be used for live surveillance.
+  - **What it computes.** For each event, the node computes `k_i·R_e` with a Chaum–Pedersen proof bound to `registry | warrant | event`.
+  - **Delivery.** The result is sealed to the warrant's delivery key. The node attests the scope hash, a hash of what it delivered, and the event count on-chain.
+  - **Repeats.** A repeated request returns the same disclosure.
+  - **Sealed warrants.** The authority must supply the subject and salt. The node checks them against the commitment and checks the subject's country before disclosing. It unseals the warrant on-chain when the embargo ends.
+- **Refusals on the record.** Requests for pending, rejected, withdrawn or expired warrants, a suspended authority, or the wrong sealed subject are refused on-chain, once per warrant and reason.
+
+Setup for custodians is in [`apps/node/README.md`](apps/node/README.md).
+
+### Web app (`apps/web`)
+
+React, Vite and TanStack Query, against the API only. There is no local or sample data: every screen reads the API, which reads Postgres and the chain. The sidebar is built from the person's memberships, so one person can be a holder, an officer of an authority and a custodian at the same time.
+
+| Area | Screens | What they do |
+|---|---|---|
+| Everyone | Sign up, sign in, join | Email code then passkey; invitations skip the code. Sign-in is a passkey prompt |
+| You | Home, identity verification, access to my records, passkeys and accounts | Account deployment status; verification with Self (QR on desktop, the app on mobile) and the result as it lands; warrants naming your accounts and holder notices |
+| Wallet | Wallet (personal), wallet and payroll (businesses) | Opens the confidential balance with a register proof. Adds public USDC, makes incoming funds spendable, sends and withdraws with proofs generated in the browser. History is rebuilt from events with the viewing key and checked against the on-chain commitments |
+| Organization | Overview | Members and invitations, the organization's smart account, KYB for businesses |
+| Authority | Warrants, file a warrant, warrant detail | Files `file_warrant` from the authority's account, with the legal instrument hashed on the device. Withdraws, unseals, and collects and opens disclosures in the browser |
+| Custodian | Warrants to review, council, node | `vote_warrant` with a public note, and a local hash check of the instrument. `accept_seat`, proposal votes, `accept_nomination`. Node registration and live `/status` |
+| Operator | Overview, organizations, council and rules, enforcement, staff audit trail | Service and signer health. Onboarding with owner invitations. Seating custodians while the council forms, then proposals with execute and withdraw. Deny list and suspensions |
+| Public | Transparency log, warrant, council, authorities, refusals, rules by country | Read models folded from archived events, linked to stellar.expert |
+
+- [`src/lib/client.ts`](apps/web/src/lib/client.ts) holds the passkey session, the PRF root secret, and `relay()`.
+- [`src/lib/registry.ts`](apps/web/src/lib/registry.ts) builds the registry calls. It also derives each warrant's delivery key and sealing salt from the filing officer's passkey: HKDF of the PRF root over the instrument hash, so nothing is stored.
+- [`src/lib/wallet.ts`](apps/web/src/lib/wallet.ts) is the holder's wallet:
+  - keys come from the passkey (PRF) once per session and stay in memory;
+  - circuits load on first use;
+  - each proof takes 3 to 5 seconds on one thread;
+  - the state is rebuilt from the archive by [`walletFromEvents`](packages/chain/src/confidential.ts) and checked against `confidential_balance`.
+- [`src/lib/disclosure.ts`](apps/web/src/lib/disclosure.ts) is the authority's verifier:
+  1. asks two nodes for their disclosure;
+  2. opens the sealed boxes;
+  3. checks them against the on-chain attestations;
+  4. verifies each DLEQ proof against the seat's on-chain key share;
+  5. combines the partials;
+  6. opens every transfer and withdrawal against its commitment, then exports a CSV statement.
+
+### Libraries
+
+- **`packages/sdk`** (`@warrant-desk/sdk`) is the cryptography, bit-compatible with the OpenZeppelin circuits:
+  - Poseidon2 (via bb.js) and Grumpkin;
+  - key derivation from the passkey PRF;
+  - the prover (noir_js and UltraHonk with the keccak oracle);
+  - wallet state replay;
+  - threshold operations: DKG, resharing, partials with DLEQ proofs, combining partials, and opening events;
+  - sealed boxes (X25519 + HKDF + AES-GCM).
+- **`packages/chain`** (`@warrant-desk/chain`) is the Stellar layer:
+  - spec-built contract clients that throw `ChainError` with the contract's code;
+  - event scanning and decoding;
+  - token payload extraction;
+  - passkey-account helpers: address derivation, the auth digest, `signWithPasskey`, and DER to low-S compact signatures.
+
+---
+
+## Key flows
+
+### 1. A person joins
+
+1. They enter their email and receive a 6-digit code. They create a passkey with user verification, and the API stores the credential.
+2. The API derives the account address from the passkey with the factory formula and records it as `pending`. The relayer calls `factory.create(0, key)`, and the account is live a few seconds later.
+3. They verify with Self: the app reads their passport or ID card chip and proves they are 18 or over and not on a sanctions list, revealing only the issuing country. On the signed result, the API calls `wd-policy.set_verified(account, person, basic, country)`.
+4. In the browser, a passkey PRF evaluation gives a 32-byte root secret. From it, `sk = HKDF(root, "spending-key/v2/<token>/<account>")` and `vk = Poseidon2(VK, sk, addr(token))`. The account registers `Y = sk·H` and `PVK = vk·H` with a register proof. The token records the council's key as its auditor.
+
+The spending key is bound to the account as well as the token, so one person's personal and organization accounts register unrelated keys and cannot be linked on-chain.
+
+### 2. Paying
+
+- **Deposit.** USDC moves from the account into its receiving balance: public amount, policy-checked, limited by tier.
+- **Merge.** The receiving balance is added into the spendable balance. No proof is needed.
+- **Transfer.**
+  - The sender proves in the browser that the amount fits the balance.
+  - The amount is encrypted twice: to the recipient's viewing key, and to the auditor key. The auditor copy is for the sender side and the recipient side, under one ephemeral `R_e = r_e·H`.
+  - The transaction carries the commitments `C_transfer` and `C_spend'`, against which any disclosure is later checked.
+- **Withdraw.** Confidential balance back to public USDC, with a balance checkpoint encrypted to the auditor.
+
+Every one of these is a passkey-signed call relayed by the operator. Holders never need XLM.
+
+### 3. Forming the council
+
+1. The operator seats three custodians (`seat_custodian`), and each accepts with its own account (`accept_seat`).
+2. The three nodes see the round on-chain, deal, exchange sealed dealings, verify them and post `K_i`.
+3. The third valid share activates the network. The group key becomes the token's auditor key.
+
+### 4. A warrant, end to end
+
+1. **Accreditation.** The operator proposes `AccreditRequester(authority account, application)`. Two custodians approve. On this demo deployment the waiting period is 0, so it can be executed at once. The contract still enforces a delay when one is configured; restore 2 days before real users.
+2. **Filing.**
+   - The authority generates an X25519 key pair in its browser and keeps the secret.
+   - It files a warrant: subject (named, or sealed with an embargo), period, document hash, reference and the delivery public key.
+   - The registry files it or refuses it with a reason. Both are public.
+3. **Notice.** For a named subject, the holder is notified at once. For a sealed subject, they are notified when it is unsealed.
+4. **Review.** Custodians read the instrument and vote. Two votes decide.
+5. **Disclosure.**
+   - Once the period has closed, the authority asks two nodes for their disclosures.
+   - Each node computes partials for exactly the subject's events in the period, seals them to the delivery key and attests on-chain. The second matching attestation marks the warrant `Disclosed`.
+6. **Opening.** In the authority's browser:
+   1. open each box and check `sha256(plaintext)` against that node's attestation;
+   2. verify every DLEQ proof against the seat's on-chain `K_i`;
+   3. combine two partials per event into `k·R_e`;
+   4. open the auditor ciphertexts and check each opening against `C_transfer` and `C_spend'` from the transaction.
+
+   The authority learns each transfer amount and the subject's balance after each checkpoint. A wrong value cannot pass the commitment check.
+7. **Public record.** Anyone can see that warrant #n was filed by whom, approved by which seats, and disclosed covering how many events, with the scope hash. If an authority reports a wrong scope, it can be shown wrong against the chain.
+
+### 5. Recovery
+
+A holder who loses their device but keeps the passkey (synced passkeys) derives the same keys. They rebuild their balances by replaying their account's events from the archive (`/archive/accounts/:address/events`). For events still within RPC retention, they can replay straight from the chain. Wallet replay checks every opening against on-chain commitments, so a tampered archive is detected rather than trusted.
+
+---
+
+## Cryptography
+
+| Item | Construction |
+|---|---|
+| Balances and amounts | Pedersen commitments on Grumpkin (`v·G + r·H`), as in the OpenZeppelin confidential token |
+| Proofs | Noir circuits (OpenZeppelin, vendored at v0.8.0), UltraHonk with the keccak oracle, verified on-chain |
+| Auditor key | `K = k·H`, with `k` shared 2-of-3 by a joint Feldman DKG over degree-1 polynomials; `k` is never assembled |
+| Partial decryption | `P_i = k_i·R_e`, with a Chaum–Pedersen proof that `log_H K_i = log_R P_i`, Fiat–Shamir over SHA-256, domain `warrant-desk/dleq/v1`, context `registry | warrant | event` |
+| Combining | Lagrange at zero over any two seats |
+| Resharing | Each holder deals a line with constant term `λ_i·k_i`; new shares reproduce `k` |
+| Node-to-node and node-to-authority delivery | X25519 ephemeral key exchange, HKDF-SHA256, AES-256-GCM, with associated data binding the box to its round, warrant and seat |
+| Holder keys | Passkey PRF (32 bytes), then HKDF-SHA256, then `sk mod r`; `vk = Poseidon2(2, sk, address_to_field(token))` |
+| Account signatures | WebAuthn ES256 over `sha256(xdr(AuthDigestPreimage))`, low-S, user verification required |
+
+The SDK's Poseidon2, key derivation, encryption and commitments are tested against OpenZeppelin's test vectors. The six verification keys rebuilt with the pinned toolchain (nargo 1.0.0-beta.11, bb 0.87.0) match the committed ones byte for byte.
+
+---
+
+## Trust model
+
+| Party | Can | Cannot |
+|---|---|---|
+| Operator | Verify identities, deny accounts (publicly), propose changes, pay fees, delay service | Decrypt anything; file warrants; approve its own proposals; sign for any user's account; change the auditor key or proof keys |
+| One custodian | Vote, refuse, delay; decrypt nothing on its own | Disclose with one share; vote twice; change the key |
+| Two custodians | Approve a warrant or a governance action, in public and after its timelock | Act off the record without colluding: decrypting outside the protocol needs two custodians to combine shares secretly, which is why at least two must be independent of the operator and of each other |
+| Authority | File within its jurisdiction and kind; read what it was disclosed | File about accounts in other countries; see more than the warrant's account and period; read other authorities' disclosures |
+| Holder | Hold, pay, see every warrant about them, recover without the operator | Be identified by the public from the chain (only country, tier and kind are public) |
+
+The independence rule requires at least two of three custodians to be independent of the operator. Threshold secrecy rests on those two not colluding.
+
+---
+
+## Known limitations
+
+- **Incoming transfers reveal the sender's balance.** The token encrypts both sides of a transfer to the auditor under one ephemeral key. Disclosing a transfer the subject received therefore also opens the sender's balance after it. This comes from the OpenZeppelin token's auditor encryption.
+- **Resharing needs every holder online.** If one of the remaining holders is offline, resharing waits.
+- **Removing an officer from an organization's account.** Their passkey's rules come off the account, so they can no longer move anything. They keep the spending key they were given, so they can still read the balance. Cutting that off needs a new account, because the token has no key rotation.
+- **PRF is required.** Authenticators without the PRF extension can sign in but cannot hold a confidential balance. The web app says so.
+- **Rent.** Keeping the deployment alive costs the operator about 470 XLM per 90 days, mostly rent on contract code. The API's upkeep pays it from the relayer channels, which must stay funded.
+- **Fixed parameters.** Delays and baseline rules are constructor parameters. Changing them requires a redeploy before launch, or governance (`SetProfile`) for profiles.
+
+---
+
+## Repository layout
+
+```
+contracts/            Soroban contracts (Cargo workspace)
+  token/ policy/ registry/ verifier/
+  webauthn/ account/ factory/
+circuits/oz/          OpenZeppelin Noir circuits and verification keys (vendored, MIT)
+packages/sdk/         cryptography, prover, wallet, threshold, boxes
+packages/chain/       contract clients, events, passkey-account helpers
+apps/api/             operator API (auth, KYC, accounts, relayer, archive, notices)
+apps/node/            custodian node
+apps/web/             web app
+scripts/              build-circuits.sh, deploy-testnet.sh
+deployments/          testnet.json: addresses, roles, start ledger
+tools/bin/            pinned nargo and bb (git-ignored, project-local)
+```
+
+---
+
+## Running it
+
+You need:
+
+- Node 22 or later and pnpm;
+- Rust with the `wasm32v1-none` target;
+- stellar-cli 25.2 or later (30.x is used here);
+- PostgreSQL 14 or later.
+
+```sh
+pnpm install
+
+# Contracts
+cd contracts && cargo test && stellar contract build && cd ..
+
+# Libraries and services
+(cd packages/sdk && npx vitest run)
+(cd packages/chain && npx vitest run)          # reads testnet
+(cd apps/node && npx vitest run)               # three nodes over HTTP; one suite reads testnet
+(cd apps/api && npx vitest run)                # needs Postgres; the relayer suite uses testnet
+
+# API
+createdb warrant_desk
+DATABASE_URL=postgres://localhost/warrant_desk PUBLIC_ORIGIN=http://localhost:5173 \
+  pnpm --filter api migrate
+pnpm --filter api bootstrap --email admin@example.org --name "Operator Ltd" --country GB  # operator org + admin invitation
+pnpm --filter api dev
+
+# Web (proxies /api to :8080)
+pnpm --filter web dev
+```
+
+`node scripts/preflight.mjs` checks that the running stack is ready for an end-to-end run, and changes nothing. [HANDOFF.md](HANDOFF.md) has the current state, the end-to-end test plan and the remaining work.
+
+### A council on one machine
+
+Until the independent custodians run their own nodes, one party can run all three. [`scripts/council-local.sh`](scripts/council-local.sh) keeps each node's key in the stellar CLI keystore (`wd-node-1..3`) and its state key and data under `.council/`:
+
+```sh
+scripts/council-local.sh keys      # create and fund the three node keys
+scripts/council-local.sh start     # run the nodes on :8091-8093 (status, stop)
+# after signing up in the web app as the operator's administrator:
+scripts/council-local.sh seat --owner you@example.org --country GB \
+  --names "First Custodian Ltd|Second Custodian Ltd|Third Custodian Ltd" --independence "o,i,i"
+```
+
+`seat` does the following, and is safe to rerun:
+
+1. creates the three custodian organizations, owned by `--owner`;
+2. deploys their accounts, controlled by the owner's passkey;
+3. registers the nodes;
+4. seats them on-chain.
+
+The owner then accepts each seat from the organization's Council page. The nodes generate the auditor key and the network activates. The registry needs at least two seats marked independent (`i`). That flag is public and permanent, so set it only for organizations that are independent of the operator. Replace interim seats later with `ReplaceCustodian` proposals.
+
+### One origin in production
+
+With `WEB_DIST=apps/web/dist`, the API serves the built web app at `/` and answers under `/api` (Self's webhook is then `/api/webhooks/self`). [`deploy/`](deploy) has Dockerfiles and `fly.toml` files: one app for the API with Fly Postgres, and one per custodian node, each with a volume for its key share.
+
+### API configuration
+
+On a workstation, put secrets in `apps/api/.env` (gitignored; template in [`apps/api/.env.example`](apps/api/.env.example)); variables already in the environment win. `pnpm --filter api check [--to you@example.org]` tests the Self and SMTP credentials against the real services and changes nothing.
+
+| Variable | |
+|---|---|
+| `DATABASE_URL`, `PUBLIC_ORIGIN` | Required. WebAuthn binds to the origin |
+| `SELF_API_KEY`, `SELF_FLOW_ID`, `SELF_WEBHOOK_SECRET` | Identity verification with Self (`sk_test_` keys take mock documents, `sk_live_` real ones). Without the first two, verification answers 503; without the webhook secret, results cannot be approved. The webhook needs a public URL |
+| `SMTP_URL`, `MAIL_FROM` | Email codes and notices. Without them, invitations still work by link |
+| `KYC_SERVICE_SECRET` | The policy's KYC role, which writes verifications on-chain |
+| `OPERATOR_SECRET` | The registry's operator role, used for proposals |
+| `RELAYER_SECRETS` | Comma-separated channel secrets, which must match `roles.relayers` in the deployment. Without them, accounts stay pending and nothing is relayed |
+| `ADMIN_SECRET`, `COMPLIANCE_DESK_SECRET` | Seating custodians while the council forms; the deny list |
+| `WEB_DIST` | Built web app to serve on the same origin |
+
+Every integration without credentials answers "not configured" instead of pretending to work.
+
+---
+
+## Testnet deployment
+
+`scripts/deploy-testnet.sh` deploys everything, reuses contracts already deployed under their alias (`FRESH=1` redeploys all), creates and funds the relayer channels, and writes `deployments/testnet.json`.
+
+| Contract | Address |
+|---|---|
+| wd-token | `CDYRU2A35DUCW2PU3FGVAQ44PH6VF7WGTXDEKCNFNUCC6ZADCHJCK2WS` |
+| wd-registry | `CDL4ODZSNYUSWYHRQXPZIXKXE5XQCBOQUP46WDY7JM3DUGPP4JXFIGBT` |
+| wd-policy | `CCYW5ZZMI5PD4TBAYLLHUMRWW2R5V5LRJQQM5ZSURHNENWCBNEC27RQQ` |
+| wd-verifier | `CAP7ZCC7VL3XTZYIKJPEUSZ6H6TWNRKPZEP4IGUFZK637YPI3BJMZ5R5` |
+| wd-webauthn | `CA3JSND5W5UOHJX2LOCG5T36AGUQJEWZ7ZGOM4AE2QDENOJC7QHBNCWR` |
+| wd-account-factory | `CBZ7UM24ZDADR5Y27VGNWHNZ327WH2JUIP55WPEFJGIQ5FQIX2XWIMV2` |
+| USDC (Circle, SAC) | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
+
+The roles (admin, KYC service, compliance desk, operator and three relayer channels) are separate testnet identities. On mainnet, each belongs behind a multisig.
+
+## Live deployment
+
+**https://warrant-desk.fly.dev**: the API and web app on one origin (Fly app `warrant-desk`, Postgres `warrant-desk-db`), with three custodian nodes at `warrant-desk-node-1..3.fly.dev`, each with its own volume. It runs against its own contract set on Stellar testnet (`deployments/production.json`, keys `wdp-*`), separate from the development deployment, because passkeys are bound to the site's domain.
+
+`DEPLOYMENT=production scripts/deploy-testnet.sh` deployed it. The web build picks the deployment with `VITE_WD_DEPLOYMENT` (the Docker build argument `WD_DEPLOYMENT`), and the API and nodes with `WD_NETWORK`.
+
+| Contract | Address |
+|---|---|
+| wd-token | `CCKTVNYTZTKIPUK3ZLZOFDWG6VMRSQD34EREIVUL3OPYVJZA25RO4QXH` |
+| wd-registry | `CDW24R7VOONZ3SFQNXGZEJ3LU6LAKFPKOF4JCSKD3KSNAYULYTGM4OOQ` |
+| wd-policy | `CBXGCWUHYT3ME4HFI4HNKXOJGSMAQYQVFSNN5NSM336TAZCBIBXTBTWR` |
+| wd-verifier | `CD2VEYYC5M3CFEUFE5OBS5VNGEB2QGR24CFIQRKESWCGFO3IVD2U6YSM` |
+| wd-webauthn | `CCEB2Q67VXNWRCB3PX6J7D3SL36TU4NMZIGFZUJDYDPBS2WSYZNHYHAI` |
+| wd-account-factory | `CCORGGJYALI4EDR5ZQ7SIOGMJUZHTGIYWMEML5T22LF7X4S2SAFFXX4N` |
+
+[`scripts/production.sh`](scripts/production.sh) runs the operator's tasks inside the API machine:
+
+```sh
+scripts/production.sh bootstrap --email you@example.org --name "Operator Ltd" --country GB
+scripts/production.sh seat --owner you@example.org --country GB \
+  --names "Seat One Ltd|Seat Two Ltd|Seat Three Ltd" --independence "o,i,i"
+scripts/production.sh status
+```
+
+Each node's state key is in `.council/production/` (gitignored). Back it up offline: with the node's volume, it is that seat's key share.
+
+---
+
+## Status
+
+| | |
+|---|---|
+| Contracts (7) | Done, with 47 unit tests; deployed to testnet |
+| SDK (cryptography, prover, wallet, threshold) | Done; 33 tests, including real proofs verified on testnet |
+| Custodian node | Done; 9 tests (three nodes over HTTP: DKG, disclosure opened end to end, refusals, sealed warrants, resharing) |
+| API (auth, KYC, accounts, relayer, archive, notices) | Done; 31 tests, including passkey sign-up, Self webhook signatures and one-document-one-account, account deployment, passkey-signed relayed calls on testnet, and one-origin serving |
+| Web app | Every party's screens, the confidential wallet and payroll run on the API and the chain. Proofs are generated in the browser. Pages load on demand; the Stellar SDK, signing code and prover load only where they are used (first load about 360 kB) |
+| Wallet on testnet | Passing end to end against the live council (`wallet.test.ts`: register, deposit, merge, pay, withdraw, rebuild from events, checked against the on-chain commitments) |
+| Council on testnet | Fresh contracts deployed 2026-12-16. Accreditation delay is 0 for the demo. The council is forming until seats are accepted |
+| Production hosting | Fresh contract set deployed 2026-12-16. The site is warrant-desk.fly.dev with three custodian nodes. The operator signs up, then the seats are filled |
