@@ -29,6 +29,24 @@ export async function buildServer(node: CustodianNode, opts: { logger?: FastifyB
 
   app.get('/health', async () => ({ ok: true }));
 
+  /** Opening the node URL in a browser. The useful routes are /health and /status. */
+  app.get('/', async (req, reply) => {
+    const s = await node.status();
+    const body = {
+      ok: true,
+      service: 'Warrant Desk custodian node',
+      seat: s.seat,
+      node: s.node,
+      health: '/health',
+      status: '/status',
+    };
+    if ((req.headers.accept ?? '').includes('text/html')) {
+      reply.type('text/html; charset=utf-8');
+      return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Warrant Desk node ${s.seat}</title></head><body style="font-family:system-ui,sans-serif;background:#f7f6f3;color:#1c1917;max-width:36rem;margin:0 auto;padding:3rem 1rem;line-height:1.5"><h1 style="font-size:1.4rem">Warrant Desk custodian node</h1><p>This node is running for seat ${s.seat}. It is not a website. The custodian activates it from Warrant Desk.</p><p>Address<br><code style="word-break:break-all">${s.node}</code></p></body></html>`;
+    }
+    return body;
+  });
+
   app.get('/status', async () => node.status());
 
   /** This node's dealing for one recipient in the current round. */

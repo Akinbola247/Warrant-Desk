@@ -124,7 +124,7 @@ Only the party kind, tier and country are stored. The country is public on purpo
 ### `wd-registry`: council, rules, warrants and the public record
 
 - **Council.**
-  - The operator seats three custodians, and each accepts with its own account.
+  - The operator seats three custodians. A seat is live as soon as it is seated.
   - Each node posts its public key share `K_i = k_i·H`.
   - The contract checks the three shares lie on one line (`K3−K2 = K2−K1 ≠ O`) and derives the group key `K = 2K1−K2`.
   - It registers `K` as the token's auditor key and activates. It refuses to activate with fewer than two independent custodians.
@@ -188,7 +188,7 @@ Built with Fastify 5 on Postgres.
 | **Officers' access** | The officer who creates an organization's account can let other owners, admins and officers sign for it. Their browser adds context rules to the account, scoped to the contracts the organization uses (the token and USDC for a business, the registry otherwise), each holding only the other officer's passkey. For a business, it also seals the account's spending key to that officer's passkey sealing key, which is X25519 derived from the passkey's PRF. The API records the access only after checking the rules on-chain, and forgets it only once no rule holds the officer's passkey. Officers given access cannot call the account itself, so they cannot add, remove or change signers |
 | **Ledger upkeep** | Every six hours, checks the time to live of each contract instance, each contract's code, the passkey account code and every deployed account. It restores anything archived and extends anything due to expire within 30 days, out to 90 days, paid by the relayer's channels. The operator console shows the entries nearest to expiring. Measured on testnet: 90 days for the whole deployment costs about 470 XLM, almost all of it rent on contract code |
 | **Archive** | Pages every Warrant Desk contract's events from RPC into Postgres, along with the proof payload each token operation carried. Events are kept forever, beyond RPC retention |
-| **Notices** | Turns registry events into holder and organization notices (in-app and email): warrant filed (named subjects only), approved, rejected, disclosed, and sealed subject revealed |
+| **Notices** | In-app and email for signup codes, invitations, deposits and withdrawals (public amount), confidential payments (no amount), warrants filed, approved, rejected, disclosed and unsealed, custodian review, a seat going live, the network activating, proposals, and identity and business verification results |
 | **Public endpoints** | `/public/log`, `/public/warrants/:id` and `/public/council` for the transparency log. `/archive/...` serves raw events for wallet recovery and auditors |
 | **Operator console** | Create organizations, send invitations, read the audit log |
 
@@ -239,7 +239,7 @@ React, Vite and TanStack Query, against the API only. There is no local or sampl
 | Wallet | Wallet (personal), wallet and payroll (businesses) | Opens the confidential balance with a register proof. Adds public USDC, makes incoming funds spendable, sends and withdraws with proofs generated in the browser. History is rebuilt from events with the viewing key and checked against the on-chain commitments |
 | Organization | Overview | Members and invitations, the organization's smart account, KYB for businesses |
 | Authority | Warrants, file a warrant, warrant detail | Files `file_warrant` from the authority's account, with the legal instrument hashed on the device. Withdraws, unseals, and collects and opens disclosures in the browser |
-| Custodian | Warrants to review, council, node | `vote_warrant` with a public note, and a local hash check of the instrument. `accept_seat`, proposal votes, `accept_nomination`. Node registration and live `/status` |
+| Custodian | Warrants to review, council, node | `vote_warrant` with a public note, and a local hash check of the instrument. Proposal votes and `accept_nomination`. Activate the prepared node; seating puts that seat online |
 | Operator | Overview, organizations, council and rules, enforcement, staff audit trail | Service and signer health. Onboarding with owner invitations. Seating custodians while the council forms, then proposals with execute and withdraw. Deny list and suspensions |
 | Public | Transparency log, warrant, council, authorities, refusals, rules by country | Read models folded from archived events, linked to stellar.expert |
 
@@ -300,7 +300,7 @@ Every one of these is a passkey-signed call relayed by the operator. Holders nev
 
 ### 3. Forming the council
 
-1. The operator seats three custodians (`seat_custodian`), and each accepts with its own account (`accept_seat`).
+1. The operator seats three custodians (`seat_custodian`). Each seat is live at once.
 2. The three nodes see the round on-chain, deal, exchange sealed dealings, verify them and post `K_i`.
 3. The third valid share activates the network. The group key becomes the token's auditor key.
 
@@ -425,7 +425,7 @@ pnpm --filter api dev
 pnpm --filter web dev
 ```
 
-`node scripts/preflight.mjs` checks that the running stack is ready for an end-to-end run, and changes nothing. [HANDOFF.md](HANDOFF.md) has the current state, the end-to-end test plan and the remaining work.
+`node scripts/preflight.mjs` checks that the running stack is ready for an end-to-end run, and changes nothing.
 
 ### A council on one machine
 
@@ -446,7 +446,7 @@ scripts/council-local.sh seat --owner you@example.org --country GB \
 3. registers the nodes;
 4. seats them on-chain.
 
-The owner then accepts each seat from the organization's Council page. The nodes generate the auditor key and the network activates. The registry needs at least two seats marked independent (`i`). That flag is public and permanent, so set it only for organizations that are independent of the operator. Replace interim seats later with `ReplaceCustodian` proposals.
+Seating puts each seat online immediately. The nodes generate the auditor key and the network activates once all three are seated. The registry needs at least two seats marked independent (`i`). That flag is public and permanent, so set it only for organizations that are independent of the operator. Replace interim seats later with `ReplaceCustodian` proposals.
 
 ### One origin in production
 
@@ -477,12 +477,12 @@ Every integration without credentials answers "not configured" instead of preten
 
 | Contract | Address |
 |---|---|
-| wd-token | `CDYRU2A35DUCW2PU3FGVAQ44PH6VF7WGTXDEKCNFNUCC6ZADCHJCK2WS` |
-| wd-registry | `CDL4ODZSNYUSWYHRQXPZIXKXE5XQCBOQUP46WDY7JM3DUGPP4JXFIGBT` |
-| wd-policy | `CCYW5ZZMI5PD4TBAYLLHUMRWW2R5V5LRJQQM5ZSURHNENWCBNEC27RQQ` |
-| wd-verifier | `CAP7ZCC7VL3XTZYIKJPEUSZ6H6TWNRKPZEP4IGUFZK637YPI3BJMZ5R5` |
-| wd-webauthn | `CA3JSND5W5UOHJX2LOCG5T36AGUQJEWZ7ZGOM4AE2QDENOJC7QHBNCWR` |
-| wd-account-factory | `CBZ7UM24ZDADR5Y27VGNWHNZ327WH2JUIP55WPEFJGIQ5FQIX2XWIMV2` |
+| wd-token | `CDZFTYVBGTSM46ZDJXZ7OVXRJFFCV225I35EBQLBBNA7ASY7XYDCQ52Q` |
+| wd-registry | `CDHYDKXI3IGWK4BMQTY5ER4VNFNH2SHOF7ZUM4HSQRXI2YI4M4VGSQ22` |
+| wd-policy | `CC7XDWLPM5DIKQE445IR6FWSTLKLXULEE7F4Q4OWBUZ2XR6C22YS5NWP` |
+| wd-verifier | `CAHM3D2GMVAFDD5N3UNBIH5JR62L5BQTMRGSXVGYH6XPC5K5V55QH5U3` |
+| wd-webauthn | `CAJP5P5UZPURLWOJMF5REP5BLMHRBUAXDAEBPCTHXYP4WW76XLGG62CG` |
+| wd-account-factory | `CAQ26TM3CB7KWGN5ICEPY4EDE2XBJFBVN3ZAOOOYUROUVECFHAJH7SGT` |
 | USDC (Circle, SAC) | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
 
 The roles (admin, KYC service, compliance desk, operator and three relayer channels) are separate testnet identities. On mainnet, each belongs behind a multisig.
@@ -495,12 +495,12 @@ The roles (admin, KYC service, compliance desk, operator and three relayer chann
 
 | Contract | Address |
 |---|---|
-| wd-token | `CCKTVNYTZTKIPUK3ZLZOFDWG6VMRSQD34EREIVUL3OPYVJZA25RO4QXH` |
-| wd-registry | `CDW24R7VOONZ3SFQNXGZEJ3LU6LAKFPKOF4JCSKD3KSNAYULYTGM4OOQ` |
-| wd-policy | `CBXGCWUHYT3ME4HFI4HNKXOJGSMAQYQVFSNN5NSM336TAZCBIBXTBTWR` |
-| wd-verifier | `CD2VEYYC5M3CFEUFE5OBS5VNGEB2QGR24CFIQRKESWCGFO3IVD2U6YSM` |
-| wd-webauthn | `CCEB2Q67VXNWRCB3PX6J7D3SL36TU4NMZIGFZUJDYDPBS2WSYZNHYHAI` |
-| wd-account-factory | `CCORGGJYALI4EDR5ZQ7SIOGMJUZHTGIYWMEML5T22LF7X4S2SAFFXX4N` |
+| wd-token | `CANR3DKLCPL3ITKLU3JVZCILTHZCQPYLPLZWEMQMETPB6NWSSFELAY52` |
+| wd-registry | `CBAVKLBHVPWXPCYXBR7MMPD4LN6FBJXCJRVFHNW6GRUWIFD4E2QWB3QN` |
+| wd-policy | `CA7PQOMY7P3WFYJQXMCR322VJCOI7VASM55EWS6UDZFBBW5YA2X7DEEX` |
+| wd-verifier | `CAATBW3TJUIOKNYVL3R3A3ZP6U4TXRPPEL7RBTK4KCGHRLY75NZ6ERBL` |
+| wd-webauthn | `CATBELES5SASXESISR42C2GYUTRBC6RTJYYDM3OUEAZWL63HPJTCIJAH` |
+| wd-account-factory | `CBAFHGLPIZASDFP75QJDA4SRBZWD7TWLPN7GLS5DQ4U3RZ5JTSUCNYM2` |
 
 [`scripts/production.sh`](scripts/production.sh) runs the operator's tasks inside the API machine:
 
@@ -525,5 +525,5 @@ Each node's state key is in `.council/production/` (gitignored). Back it up offl
 | API (auth, KYC, accounts, relayer, archive, notices) | Done; 31 tests, including passkey sign-up, Self webhook signatures and one-document-one-account, account deployment, passkey-signed relayed calls on testnet, and one-origin serving |
 | Web app | Every party's screens, the confidential wallet and payroll run on the API and the chain. Proofs are generated in the browser. Pages load on demand; the Stellar SDK, signing code and prover load only where they are used (first load about 360 kB) |
 | Wallet on testnet | Passing end to end against the live council (`wallet.test.ts`: register, deposit, merge, pay, withdraw, rebuild from events, checked against the on-chain commitments) |
-| Council on testnet | Fresh contracts deployed 2026-12-16. Accreditation delay is 0 for the demo. The council is forming until seats are accepted |
+| Council on testnet | Fresh contracts deployed 2026-12-16. Accreditation delay is 0 for the demo. A seat is live when the operator seats it |
 | Production hosting | Fresh contract set deployed 2026-12-16. The site is warrant-desk.fly.dev with three custodian nodes. The operator signs up, then the seats are filled |

@@ -33,6 +33,8 @@ export interface Deployment extends Network {
     /** Fee-paying relayer channel accounts. */
     relayers: string[];
   };
+  /** Custodian nodes already running for this deployment. A custodian activates one from the product. */
+  nodes?: { address: string; url: string }[];
 }
 
 /**

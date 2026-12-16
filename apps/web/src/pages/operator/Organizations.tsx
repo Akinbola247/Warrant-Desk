@@ -208,7 +208,7 @@ function OrgState({ o, req }: { o: OpOrg; req?: Requester }) {
     const [tone, label]: [Tone, string] = o.verification === 'approved' ? ['ok', 'Verified'] : o.verification === 'pending' || o.verification === 'on_hold' ? ['warn', 'In review'] : o.verification === 'retry' ? ['warn', 'Returned to business'] : o.verification === 'rejected' ? ['bad', 'Rejected'] : ['mut', 'Not verified'];
     return <Tag tone={tone}>{label}</Tag>;
   }
-  if (o.kind === 'custodian') return o.node_address ? <Tag tone="ok" icon="server">Node registered</Tag> : <Tag tone="mut">No node</Tag>;
+  if (o.kind === 'custodian') return o.node_address ? <Tag tone="ok" icon="server">Node activated</Tag> : <Tag tone="mut">No node</Tag>;
   return null;
 }
 

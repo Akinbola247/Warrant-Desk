@@ -15,6 +15,8 @@ import { Accounts } from './accounts.js';
 import { jsonSafe } from './archive.js';
 import type { DepositIntake } from './depositIntake.js';
 import { type Mailer, NotConfigured } from './mailer.js';
+import { Notifier } from './notifier.js';
+import { offerNode } from './nodeOffer.js';
 import { OperatorChain, OperatorError, type ProposalInput } from './operatorChain.js';
 import { RegistryView } from './registryView.js';
 import { RelayError, Relayer, warrantDeskPolicy } from './relayer.js';
@@ -40,11 +42,13 @@ export interface Services {
   kyc?: Kyc;
   relayer?: Relayer;
   intake?: DepositIntake;
+  notifier?: Notifier;
 }
 
 export async function buildServer(s: Services) {
   const { db, cfg, mailer } = s;
   const auth = new Auth(db, cfg, mailer);
+  const notifier = s.notifier ?? new Notifier(db, mailer, cfg.chain.contracts.registry, cfg.chain.contracts.token, cfg.origin);
   const kyc = s.kyc ?? new Kyc(db, cfg);
   const relayer = s.relayer ?? new Relayer(db, cfg.chain, cfg.keys.relayers, warrantDeskPolicy(db, cfg.chain));
   const app = Fastify({
@@ -343,7 +347,10 @@ export async function buildServer(s: Services) {
       if (e instanceof WebhookSignatureError) return reply.status(400).send({ error: e.message });
       throw e;
     }
-    if (event) await kyc.handleWebhook(event);
+    if (event) {
+      await kyc.handleWebhook(event);
+      await notifier.identityResult(event.external_uuid);
+    }
     return { ok: true };
   });
 
@@ -647,7 +654,13 @@ export async function buildServer(s: Services) {
               (select a.address from accounts a where a.org_id = o.id and a.status = 'deployed' limit 1) as account
        from organizations o order by o.created_at desc`,
     );
-    return { organizations: r.rows };
+    const nodes = cfg.chain.nodes ?? [];
+    return {
+      organizations: r.rows.map((row) => ({
+        ...row,
+        node_seat: row.node_address ? nodes.findIndex((n) => n.address === row.node_address) + 1 || null : null,
+      })),
+    };
   });
 
   app.get('/operator/audit', async (req) => {
@@ -698,7 +711,16 @@ export async function buildServer(s: Services) {
     const account = (
       await db.query(`select address, status, deploy_tx, encode(key_data, 'base64') as key_data from accounts where org_id = $1 limit 1`, [id])
     ).rows[0] ?? null;
-    return { organization: org, members, invitations, account, verification: await kyc.status({ orgId: id }) };
+    const nodes = cfg.chain.nodes ?? [];
+    let offeredNode: { address: string; url: string; seat: number } | null = null;
+    if (org.kind === 'custodian' && !org.node_address) {
+      const custodians = await db.query(`select id, node_address from organizations where kind = 'custodian' order by created_at, id`);
+      const waiting = custodians.rows.filter((r) => !r.node_address).map((r) => r.id as string);
+      const taken = new Set(custodians.rows.map((r) => r.node_address as string | null).filter((a): a is string => Boolean(a)));
+      offeredNode = offerNode(id, waiting, nodes, taken);
+    }
+    const nodeSeat = org.node_address ? nodes.findIndex((n) => n.address === org.node_address) + 1 || null : offeredNode?.seat ?? null;
+    return { organization: org, members, invitations, account, offeredNode, nodeSeat, verification: await kyc.status({ orgId: id }) };
   });
 
   /** An organization's owners and admins invite their own colleagues. */
@@ -710,7 +732,7 @@ export async function buildServer(s: Services) {
     return invite(userId, id, body.email, body.role);
   });
 
-  /** A custodian registers the node it runs: its on-chain address and public URL. */
+  /** A custodian activates the node prepared for it: the address and URL are already running. */
   app.put('/orgs/:id/node', async (req) => {
     const userId = await requireUser(req);
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
@@ -721,9 +743,23 @@ export async function buildServer(s: Services) {
         url: z.string().url().refine((u) => u.startsWith('https://') || /^http:\/\/(localhost|127\.0\.0\.1)/.test(u), 'the node must be served over https'),
       })
       .parse(req.body);
-    const org = (await db.query('select kind from organizations where id = $1', [id])).rows[0];
+    const org = (await db.query('select kind, node_address from organizations where id = $1', [id])).rows[0];
     if (org?.kind !== 'custodian') throw new HttpError(400, 'only custodians run nodes');
-    await db.query('update organizations set node_address = $2, node_url = $3 where id = $1', [id, body.address, body.url.replace(/\/$/, '')]);
+    const url = body.url.replace(/\/$/, '');
+    const nodes = cfg.chain.nodes ?? [];
+    const prepared = nodes.find((n) => n.address === body.address && n.url.replace(/\/$/, '') === url);
+    if (!prepared) throw new HttpError(400, 'that is not one of the prepared nodes');
+    if (org.node_address && org.node_address !== body.address) throw new HttpError(409, 'this organization has already activated its node');
+    if (!org.node_address) {
+      const custodians = await db.query(`select id, node_address from organizations where kind = 'custodian' order by created_at, id`);
+      const waiting = custodians.rows.filter((r) => !r.node_address).map((r) => r.id as string);
+      const taken = new Set(custodians.rows.map((r) => r.node_address as string | null).filter((a): a is string => Boolean(a)));
+      const offered = offerNode(id, waiting, nodes, taken);
+      if (offered?.address !== body.address) throw new HttpError(409, 'this node is prepared for another custodian');
+    }
+    const clash = await db.query('select id from organizations where node_address = $1 and id <> $2', [body.address, id]);
+    if (clash.rows[0]) throw new HttpError(409, 'another custodian has already activated that node');
+    await db.query('update organizations set node_address = $2, node_url = $3 where id = $1', [id, body.address, url]);
     await audit(userId, 'custodian.node_registered', id, body);
     return { ok: true };
   });
@@ -808,6 +844,7 @@ export async function buildServer(s: Services) {
     const { orgId } = z.object({ orgId: z.string().uuid() }).parse(req.params);
     const body = z.object({ approve: z.boolean(), note: z.string().trim().max(500).optional() }).parse(req.body);
     const tx = await kyc.reviewBusiness(orgId, userId, body.approve, body.note);
+    await notifier.businessDecision(orgId, body.approve, body.note);
     await audit(userId, body.approve ? 'business.approved' : 'business.returned', orgId, { note: body.note, tx });
     return { ok: true, tx: tx ?? null };
   });

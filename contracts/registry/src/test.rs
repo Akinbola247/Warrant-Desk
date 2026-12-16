@@ -217,12 +217,13 @@ fn nobody_can_register_a_key_directly() {
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #302)")]
-fn unaccepted_seat_cannot_post() {
+fn seating_accepts_the_seat() {
     let h = setup();
     let c = &h.seats[0];
     h.reg.seat_custodian(&1, &c.account, &c.node, &str(&h.e, "A"), &true);
+    assert!(h.reg.custodian(&1).unwrap().accepted);
     h.reg.post_key_share(&1, &share(&h.e, 5, 7, 1));
+    assert_eq!(h.reg.phase(), Phase::Forming);
 }
 
 #[test]

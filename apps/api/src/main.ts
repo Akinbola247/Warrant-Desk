@@ -18,7 +18,8 @@ const mailer = smtpMailer(cfg.smtp);
 const kyc = new Kyc(db, cfg);
 const relayer = new Relayer(db, cfg.chain, cfg.keys.relayers, warrantDeskPolicy(db, cfg.chain));
 const intake = new DepositIntake(db, cfg);
-const app = await buildServer({ db, cfg, mailer, kyc, relayer, intake });
+const notifier = new Notifier(db, mailer, cfg.chain.contracts.registry, cfg.chain.contracts.token, cfg.origin);
+const app = await buildServer({ db, cfg, mailer, kyc, relayer, intake, notifier });
 intake.setLogger(app.log);
 const accounts = new Accounts(db, cfg, relayer, kyc, app.log, intake);
 if (relayer.configured) {
@@ -39,7 +40,6 @@ if (kyc.self) {
   if (!cfg.self?.webhookSecret) app.log.warn('SELF_WEBHOOK_SECRET not set: verifications cannot be approved until it is');
 }
 
-const notifier = new Notifier(db, mailer, cfg.chain.contracts.registry, cfg.origin);
 const archive = new Archive(db, cfg.chain, notifier.onEvents);
 if (cfg.indexer.enabled) {
   archive.run(cfg.indexer.intervalMs, (msg, err) => (err ? app.log.error({ err }, msg) : app.log.info(msg)));

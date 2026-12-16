@@ -186,6 +186,12 @@ afterAll(async () => {
 });
 
 describe('custodian nodes', () => {
+  it('answers a browser opening the node address', async () => {
+    const res = await fetch(urls[1], { headers: { accept: 'text/html' } });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('This node is running');
+  });
+
   it('generate the auditor key together, without any of them holding it', async () => {
     await tickUntil(async () => {
       for (const r of running.values()) await r.node.promote();

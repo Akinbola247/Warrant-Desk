@@ -23,12 +23,5 @@
   },
   "include": [
     "src"
-  ],
-  "exclude": [
-    "src/screens",
-    "src/lib/backend.ts",
-    "src/lib/seed.ts",
-    "src/lib/types.ts",
-    "src/lib/statement.ts"
   ]
 }

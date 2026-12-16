@@ -109,8 +109,6 @@ export default function ReviewDetail() {
                 <Note tone={myVote.approve ? 'ok' : 'bad'} title={`You ${myVote.approve ? 'approved' : 'rejected'} this warrant`}>{myVote.note ? `“${myVote.note}”` : 'No note.'}</Note>
               ) : w.status !== 'pending' ? (
                 <Note tone="mut">Decided without your vote.</Note>
-              ) : !seat.custodian?.accepted ? (
-                <Note tone="warn">Accept your seat before voting.</Note>
               ) : !ctx.canSign ? (
                 <Note tone="warn">You can’t sign for your organization’s account yet. The officer who created it can give you access on the organization page.</Note>
               ) : (

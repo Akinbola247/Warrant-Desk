@@ -18,22 +18,20 @@ interface NodeStatus {
   index: { events: number; ledger: number; syncedAt: number };
 }
 
-const KEYGEN = 'pnpm --filter custodian-node keygen';
-
 export default function Node() {
   const ctx = useOrgContext();
   const qc = useQueryClient();
   const detail = useOrg(ctx?.org.id ?? '');
   const { seat } = useSeat(ctx);
   const o = detail.data?.organization;
+  const offer = detail.data?.offeredNode ?? null;
   const [address, setAddress] = useState('');
   const [url, setUrl] = useState('');
   useEffect(() => {
-    if (o) {
-      setAddress(o.node_address ?? '');
-      setUrl(o.node_url ?? '');
-    }
-  }, [o]);
+    if (!o) return;
+    setAddress(o.node_address || offer?.address || '');
+    setUrl(o.node_url || offer?.url || '');
+  }, [o, offer]);
 
   const status = useQuery({
     queryKey: ['node-status', o?.node_url],
@@ -59,14 +57,15 @@ export default function Node() {
   const urlOk = /^https?:\/\/\S+$/.test(url.trim());
   const dirty = address.trim() !== (o?.node_address ?? '') || url.trim() !== (o?.node_url ?? '');
   const registered = Boolean(o?.node_address && o?.node_url);
+  const nodeSeat = detail.data?.nodeSeat ?? offer?.seat ?? null;
   const online = Boolean(s) && !status.isError;
 
   return (
     <div className="stack-l">
       <PageHead
         title="Node"
-        sub="Your node holds your share of the auditor key, encrypted at rest on your own infrastructure. The operator never sees the share, and no single node can decrypt anything."
-        meta={!o?.node_url ? <Tag tone="mut">Not registered</Tag> : status.isError ? <Tag tone="bad" icon="xCircle">Unreachable</Tag> : s ? <Tag tone="ok" icon="checkCircle">Online</Tag> : <Tag tone="mut">Checking…</Tag>}
+        sub="Your node holds your share of the auditor key. Activate the node prepared for you. Once the operator seats this organization, the node joins the council on its own."
+        meta={!o?.node_url ? <Tag tone="mut">Not activated</Tag> : status.isError ? <Tag tone="bad" icon="xCircle">Unreachable</Tag> : s ? <Tag tone="ok" icon="checkCircle">Online</Tag> : <Tag tone="mut">Checking…</Tag>}
       />
 
       {seatNodeMismatch && <Banner tone="bad" icon="alert" title="Your seat records a different node">The registry has node {seat!.custodian!.node} for seat {seat!.seat}. The address below is not it, so this node cannot act for your seat.</Banner>}
@@ -87,7 +86,7 @@ export default function Node() {
 
       <div className="split">
         <section className="card">
-          <div className="card-h"><div className="grow"><h3>Registration</h3><p>The operator seats your organization with this node address.</p></div></div>
+          <div className="card-h"><div className="grow"><h3>{registered ? 'Active node' : 'Your node'}</h3><p>{registered ? 'The operator can seat your organization with this node.' : 'These details are already filled in. Activate the node to claim it.'}</p></div></div>
           <form
             className="card-b stack"
             onSubmit={(e) => {
@@ -95,15 +94,17 @@ export default function Node() {
               save.run();
             }}
           >
-            <Field label="Node address" htmlFor="node-addr" help="The public key your node generated." error={address.trim() && !addrOk ? 'A Stellar account address: G followed by 55 characters.' : undefined}>
-              <input id="node-addr" className="in mono" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="G…" disabled={!ctx.isAdmin} spellCheck={false} />
+            {nodeSeat && <Note tone="info">This node acts for council seat {nodeSeat}. After you activate it, the operator seats this organization in seat {nodeSeat}. That seat is live immediately.</Note>}
+            <Field label="Node address" htmlFor="node-addr">
+              <input id="node-addr" className="in mono" value={address} readOnly placeholder="Waiting for a node" spellCheck={false} />
             </Field>
-            <Field label="Public URL" htmlFor="node-url" help="Where authorities collect partial decryptions. HTTPS in production." error={url.trim() && !urlOk ? 'A full URL, e.g. https://node.example.org' : undefined}>
-              <input id="node-url" className="in" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://node.example.org" disabled={!ctx.isAdmin} />
+            <Field label="Public URL" htmlFor="node-url">
+              <input id="node-url" className="in" value={url} readOnly placeholder="Waiting for a node" />
             </Field>
-            {ctx.isAdmin ? (
-              <div className="row-s"><button className="btn pri" disabled={save.busy || !addrOk || !urlOk || !dirty}>{save.busy && <Spinner />}{save.busy ? 'Saving…' : registered ? 'Save changes' : 'Register node'}</button></div>
-            ) : <Note tone="mut">Only an owner or admin can change the registration.</Note>}
+            {!offer && !registered && <Note tone="warn">Every prepared node is already activated. Ask the operator before another custodian can join.</Note>}
+            {ctx.isAdmin && !registered ? (
+              <div className="row-s"><button className="btn pri" disabled={save.busy || !addrOk || !urlOk || !dirty}>{save.busy && <Spinner />}{save.busy ? 'Activating…' : 'Activate node'}</button></div>
+            ) : !ctx.isAdmin && !registered ? <Note tone="mut">Only an owner or admin can activate the node.</Note> : null}
             <ErrorNote error={save.error} />
           </form>
         </section>
@@ -113,10 +114,9 @@ export default function Node() {
           <div className="card-b">
             <VSteps
               steps={[
-                { title: 'Generate the node key', state: registered ? 'done' : 'now', body: <div className="stack-s"><span>On your server:</span><div className="row-s" style={{ flexWrap: "nowrap" }}><code className="term grow">{KEYGEN}</code><Copy value={KEYGEN} /></div></div> },
-                { title: 'Register the address and URL', state: registered ? 'done' : 'todo', body: 'Here, so the operator can seat you.' },
-                { title: 'Accept your seat', state: seat?.custodian?.accepted ? 'done' : seat ? 'now' : 'todo', body: seat ? `Seat ${seat.seat}, from the Council page.` : 'Once the operator seats your organization.' },
-                { title: 'Join key generation', state: s?.share ? 'done' : seat?.custodian?.accepted ? 'now' : 'todo', body: 'Automatic once all three seats are accepted.' },
+                { title: 'Activate your node', state: registered ? 'done' : 'now', body: 'Claims the node prepared for this organization.' },
+                { title: 'Get seated', state: seat ? 'done' : registered ? 'now' : 'todo', body: seat ? `Seat ${seat.seat} is live. Nothing further to accept.` : 'The operator seats this organization. The seat is live immediately.' },
+                { title: 'Join key generation', state: s?.share ? 'done' : seat ? 'now' : 'todo', body: 'Automatic once all three seats are filled.' },
               ]}
             />
           </div>

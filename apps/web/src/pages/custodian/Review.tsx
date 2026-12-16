@@ -31,8 +31,7 @@ export default function Review() {
         sub="Approve only what the legal instrument supports: the right authority, the right account, the right period. Your vote and note are public, signed by your organization’s account."
         meta={seat ? <Tag tone="mut">Seat {seat.seat}</Tag> : undefined}
       />
-      {!seat && council.data && <Banner tone="warn" icon="key" title="Your organization does not hold a seat">It cannot vote until the operator seats it and you accept the seat.</Banner>}
-      {seat && !seat.custodian?.accepted && <Banner tone="warn" icon="key" title={`Seat ${seat.seat} is not accepted yet`} action={<Link className="btn sm pri" to={`/org/${ctx.org.id}/council`}>Accept the seat</Link>}>Accept it before you can vote.</Banner>}
+      {!seat && council.data && <Banner tone="warn" icon="key" title="Your organization does not hold a seat">It can vote once the operator seats it. Seating puts the node online immediately.</Banner>}
 
       <div className="stats">
         <Stat label="Needs your decision" value={mine.length} icon="inbox" hint={oldest ? `Oldest filed ${ago(oldest.filedAt)}` : 'Nothing waiting'} />

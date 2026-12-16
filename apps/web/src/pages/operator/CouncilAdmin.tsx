@@ -98,7 +98,7 @@ export default function CouncilAdmin() {
               {c.seats.map((s) => {
                 const sel = seatFor[s.seat] ?? { orgId: '', independent: s.custodian?.independent ?? true };
                 const org = custodians.find((o) => o.id === sel.orgId);
-                const ready = org && org.account && org.node_address;
+                const ready = org && org.account && org.node_address && org.node_seat === s.seat;
                 return (
                   <div key={s.seat} className="seat-card">
                     <div className="between"><span className="lbl">Seat {s.seat}</span>{s.custodian ? <Tag tone={s.custodian.accepted ? 'ok' : 'warn'} icon={s.custodian.accepted ? 'check' : 'clock'}>{s.custodian.accepted ? 'Accepted' : 'Awaiting acceptance'}</Tag> : <Tag>Vacant</Tag>}</div>
@@ -112,7 +112,9 @@ export default function CouncilAdmin() {
                           {custodians.map((o) => <option key={o.id} value={o.id}>{o.legal_name}</option>)}
                         </select>
                         <label className="check small"><input type="checkbox" checked={sel.independent} onChange={(e) => setSeatFor({ ...seatFor, [s.seat]: { ...sel, independent: e.target.checked } })} /> Independent of the operator</label>
-                        {org && !ready && <span className="xs bad-text">{!org.account ? 'It has not created its account yet.' : 'It has not registered its node yet.'}</span>}
+                        {org && !org.account && <span className="xs bad-text">It has not created its account yet.</span>}
+                        {org?.account && !org.node_address && <span className="xs bad-text">It has not activated its node yet.</span>}
+                        {org?.node_seat && org.node_seat !== s.seat && <span className="xs bad-text">This custodian activated the node for seat {org.node_seat}. Seat them there.</span>}
                         {forming ? (
                           <button className="btn sm pri" disabled={!ready || seat.busy} onClick={() => seat.run(s.seat)}>{seat.busy && <Spinner />}{s.custodian ? 'Reseat' : 'Seat'}</button>
                         ) : (
@@ -125,7 +127,7 @@ export default function CouncilAdmin() {
               })}
             </div>
             <ErrorNote error={seat.error ?? replace.error} />
-            <span className="small muted">At least two of the three custodians must be independent of the operator. Each must have created its organization account and registered its node.</span>
+            <span className="small muted">At least two of the three custodians must be independent of the operator. Each must have created its organization account and activated its node.</span>
           </div>
         )}
 

@@ -149,10 +149,6 @@ export function useAttention() {
       }
       if (org.kind === 'custodian' && account) {
         const seat = council.data?.seats.find((s) => s.custodian?.account === account.address);
-        if (seat && !seat.custodian!.accepted) {
-          bump(`council:${org.id}`);
-          items.push({ id: `seat:${org.id}`, org, tone: 'warn', icon: 'key', title: `Accept seat ${seat.seat} for ${org.legal_name}`, detail: 'Your node joins the key generation once you do.', to: `/org/${org.id}/council`, cta: 'Accept' });
-        }
         if (seat?.custodian?.accepted) {
           const toVote = (warrants.data?.warrants ?? []).filter((w) => w.status === 'pending' && !w.votes.some((v) => v.seat === seat.seat));
           if (toVote.length) {

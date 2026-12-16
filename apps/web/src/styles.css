@@ -511,6 +511,11 @@ textarea.in { height: auto; min-height: 88px; padding: 9px 11px; resize: vertica
   height: var(--top-h); position: sticky; top: 0; z-index: 30; background: rgba(255, 255, 255, 0.9); backdrop-filter: saturate(1.4) blur(8px);
   border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; padding: 0 24px;
 }
+.app .topbar { padding: 0; }
+.app .topbar-in {
+  width: min(100%, 1240px); margin-inline: auto; height: 100%;
+  display: flex; align-items: center; gap: 12px; padding: 0 32px;
+}
 .crumbs { display: flex; align-items: center; gap: 6px; font-size: 15px; color: var(--muted); min-width: 0; }
 .crumbs a { color: var(--muted); white-space: nowrap; text-decoration: none; }
 .crumbs a:hover { color: var(--text); text-decoration: none; }
@@ -530,7 +535,7 @@ textarea.in { height: auto; min-height: 88px; padding: 9px 11px; resize: vertica
 .icon-btn { position: relative; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r); border: 1px solid transparent; background: transparent; color: var(--muted); cursor: pointer; flex: none; }
 .icon-btn:hover { background: var(--sunken); color: var(--text); text-decoration: none; }
 .icon-btn .count { position: absolute; top: -2px; right: -3px; height: 16px; min-width: 16px; font-size: 12px; padding: 0 4px; box-shadow: 0 0 0 2px #fff; }
-.main { padding: 28px 32px 72px; width: 100%; max-width: 1240px; }
+.main { padding: 28px 32px 72px; width: min(100%, 1240px); margin-inline: auto; }
 .mobile-only { display: none !important; }
 @media (max-width: 960px) {
   .app { grid-template-columns: 1fr; }
@@ -544,6 +549,7 @@ textarea.in { height: auto; min-height: 88px; padding: 9px 11px; resize: vertica
   .crumbs > :not(:last-child) { display: none; }
   .crumbs > :last-child .sep { display: none; }
   .main { padding: 20px 16px 48px; }
+  .app .topbar-in { padding: 0 16px; }
   .topbar { padding: 0 12px; }
   .btn, .btn.sm, .btn.lg { min-height: 44px; height: 44px; }
   .side-link { min-height: 44px; height: 44px; }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { acceptNomination, acceptSeat, voteProposal } from '../../lib/registry';
+import { acceptNomination, voteProposal } from '../../lib/registry';
 import { type Proposal, type Seat, useProposals, useRequesters } from '../../lib/queries';
 import { useOrgContext } from '../../lib/useOrg';
 import { useTab } from '../../lib/useTab';
@@ -39,10 +39,6 @@ export default function Council() {
   const names = useMemo(() => new Map((requesters.data?.requesters ?? []).map((r) => [r.account, r.name])), [requesters.data]);
   const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ['council'] }), qc.invalidateQueries({ queryKey: ['proposals'] })]);
 
-  const accept = useAction(async () => {
-    await acceptSeat(ctx!.account!, seat!.seat);
-    await refresh();
-  });
   const vote = useAction(async (p: Proposal, approve: boolean) => {
     await voteProposal(ctx!.account!, p.id, seat!.seat, approve, (notes[p.id] ?? '').trim());
     await refresh();
@@ -73,17 +69,6 @@ export default function Council() {
       />
       {!ctx.account && <Banner tone="warn" icon="wallet" title="Your organization has no account yet" action={<Link className="btn sm pri" to={`/org/${ctx.org.id}`}>Set it up</Link>}>The operator seats that account.</Banner>}
 
-      {seat && !seat.custodian?.accepted && (
-        <Banner
-          tone="brand"
-          icon="key"
-          title={`The operator seated your organization in seat ${seat.seat}`}
-          action={<button className="btn pri" onClick={() => accept.run()} disabled={accept.busy || !ctx.canSign} title={ctx.canSign ? '' : 'You need signing access to the organization’s account to accept'}>{accept.busy && <Spinner />}{accept.busy ? 'Accepting…' : 'Accept the seat'}</button>}
-        >
-          Accept with your organization’s account to confirm you hold it; your node then joins the key generation.
-          <ErrorNote error={accept.error} />
-        </Banner>
-      )}
       {nominations.map((p) => (
         <Banner key={p.id} tone="info" icon="userPlus" title={`You are nominated in proposal #${p.id}`} action={<button className="btn sm pri" onClick={() => nominate.run(p)} disabled={nominate.busy || !ctx.canSign}>{nominate.busy && <Spinner />}Accept nomination</button>}>
           {proposalTitle(p.action, names)}. Accept so the proposal can take effect.
@@ -134,7 +119,7 @@ export default function Council() {
                           <button className="btn dng" onClick={() => vote.run(p, false)} disabled={vote.busy}><Icon name="x" size={15} />Reject</button>
                           <button className="btn ok-solid" onClick={() => vote.run(p, true)} disabled={vote.busy}>{vote.busy ? <Spinner /> : <Icon name="check" size={15} />}Approve</button>
                         </div>
-                      ) : <span className="small muted">{seat.custodian?.accepted ? 'You need signing access to your organization’s account to vote.' : 'Accept your seat to vote.'}</span>
+                      ) : <span className="small muted">You need signing access to your organization’s account to vote.</span>
                     )}
                     {mine && <span className="small muted">You voted to {mine.approve ? 'approve' : 'reject'}.</span>}
                   </div>

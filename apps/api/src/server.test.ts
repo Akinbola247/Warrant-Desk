@@ -199,15 +199,50 @@ describe('holder notices', () => {
       );
     }
     const before = sent.length;
-    await new Notifier(db, mailer, reg, ORIGIN).onEvents([filed, sealed, approved]);
+    await new Notifier(db, mailer, reg, cfg.chain.contracts.token, ORIGIN).onEvents([filed, sealed, approved]);
     const notes = (await get('/me/notifications', cookie)).json().notifications;
     expect(notes.map((n: { kind: string }) => n.kind).sort()).toEqual(['warrant_approved', 'warrant_filed']);
     expect(notes.find((n: { kind: string }) => n.kind === 'warrant_filed').body).toContain('a tax authority');
     expect(notes.find((n: { kind: string }) => n.kind === 'warrant_filed').body).toContain('2025-12-01 to 2026-12-01');
     expect(sent.length - before).toBe(2);
     // Delivered once, even if the archive replays the events.
-    await new Notifier(db, mailer, reg, ORIGIN).onEvents([filed, approved]);
+    await new Notifier(db, mailer, reg, cfg.chain.contracts.token, ORIGIN).onEvents([filed, approved]);
     expect((await get('/me/notifications', cookie)).json().notifications).toHaveLength(2);
+  });
+
+  it('emails deposits with the amount, confidential payments without one, and custodians about a warrant', async () => {
+    const userId = (await db.query(`insert into users (email, name, email_verified_at) values ('ada.pay@example.org','Ada Pay', now()) returning id`)).rows[0].id as string;
+    const bobId = (await db.query(`insert into users (email, name, email_verified_at) values ('bob.pay@example.org','Bob Pay', now()) returning id`)).rows[0].id as string;
+    const alice = Keypair.random().publicKey();
+    const bob = Keypair.random().publicKey();
+    await db.query('insert into accounts (address, user_id) values ($1,$2), ($3,$4)', [alice, userId, bob, bobId]);
+    const org = (await db.query(`insert into organizations (kind, legal_name, country, status) values ('custodian','Pay Custody','GB','active') returning id`)).rows[0];
+    await db.query('insert into memberships (user_id, org_id, role) values ($1,$2,$3)', [userId, org.id, 'owner']);
+    const token = cfg.chain.contracts.token;
+    const reg = cfg.chain.contracts.registry;
+    const ev = (id: string, contractId: string, name: string, topics: unknown[], data: Record<string, unknown> = {}): ChainEvent => ({
+      id, ledger: 2, closedAt: new Date().toISOString(), txHash: 'p', contractId, name,
+      topics: topics as never, data: data as never, raw: { topics: [], value: '' },
+    });
+    const deposit = ev('0000000003-0000000001', token, 'deposit', [Keypair.random().publicKey(), alice], { amount: 15_000_000n });
+    const transfer = ev('0000000003-0000000002', token, 'transfer', [alice, bob]);
+    const sealed = ev('0000000003-0000000003', reg, 'warrant_filed', [9n, ['Sealed', new Uint8Array(32)]], { kind: 1, from: 0n, to: 1n });
+    for (const e of [deposit, transfer, sealed]) {
+      await db.query(
+        `insert into events (id, contract_id, ledger, closed_at, tx_hash, name, topics_xdr, value_xdr, data) values ($1,$2,2,now(),'p',$3,'{}','',$4)`,
+        [e.id, e.contractId, e.name, JSON.stringify(jsonSafe({ topics: e.topics, data: e.data }))],
+      );
+    }
+    const before = sent.length;
+    await new Notifier(db, mailer, reg, token, ORIGIN).onEvents([deposit, transfer, sealed]);
+    const mine = (await db.query('select kind, title, body from notifications where user_id = $1 order by kind', [userId])).rows as { kind: string; title: string; body: string }[];
+    expect(mine.map((n) => n.kind).sort()).toEqual(['deposit', 'payment_sent', 'warrant_to_review']);
+    expect(mine.find((n) => n.kind === 'deposit')?.title).toContain('1.5 USDC');
+    expect(mine.find((n) => n.kind === 'payment_sent')?.body).toContain('not in this email');
+    const bobNotes = (await db.query('select kind, body from notifications where user_id = $1', [bobId])).rows;
+    expect(bobNotes.map((n) => n.kind)).toEqual(['payment_received']);
+    expect(bobNotes[0].body).not.toMatch(/\d+(\.\d+)? USDC/);
+    expect(sent.length - before).toBe(4);
   });
 });
 

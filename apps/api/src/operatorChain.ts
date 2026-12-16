@@ -76,7 +76,7 @@ export class OperatorChain {
   /** Seats a custodian while the council is forming. */
   async seat(seat: number, orgId: string, independent: boolean) {
     const o = await this.orgAccount(orgId, 'custodian');
-    if (!o.node_address) throw new OperatorError(409, 'the custodian has not registered its node address yet');
+    if (!o.node_address) throw new OperatorError(409, 'the custodian has not activated its node yet');
     const r = await this.registry('admin', 'seat_custodian', {
       seat, account: o.address, node: o.node_address, name: o.legal_name, independent,
     });
@@ -106,7 +106,7 @@ export class OperatorChain {
         return { tag: 'AssignCountry', values: [p.country, p.profile] };
       case 'replaceCustodian': {
         const o = await this.orgAccount(p.orgId, 'custodian');
-        if (!o.node_address) throw new OperatorError(409, 'the nominee has not registered its node address yet');
+        if (!o.node_address) throw new OperatorError(409, 'the nominee has not activated its node yet');
         return {
           tag: 'ReplaceCustodian',
           values: [{ seat: p.seat, account: o.address, node: o.node_address, name: o.legal_name, independent: p.independent }],

@@ -356,23 +356,25 @@ export function AppShell() {
       </aside>
       <div className="main-col">
         <header className="topbar">
-          <button type="button" ref={menuOpen} className="icon-btn mobile-only" aria-label="Open menu" aria-controls="workspace-navigation" aria-expanded={menu} onClick={() => setMenu(true)}><Icon name="menu" size={18} /></button>
-          <nav className="crumbs" aria-label="Breadcrumb">
-            {crumbs.map((c, i) => (
-              <span key={i} className="row-s" style={{ flexWrap: 'nowrap', gap: 6, minWidth: 0 }}>
-                {i > 0 && <span className="sep">/</span>}
-                {i === crumbs.length - 1 || !c.to ? <b className="ellipsis">{c.label}</b> : <Link to={c.to} className="ellipsis">{c.label}</Link>}
-              </span>
-            ))}
-          </nav>
-          <div className="top-actions">
-            <button type="button" className="search-trigger" onClick={() => setPalette(true)} aria-label="Search">
-              <Icon name="search" size={15} />
-              <span className="label">Search or jump to…</span>
-              <span className="kbd">{mac ? '⌘K' : 'Ctrl K'}</span>
-            </button>
-            <NetworkStatus />
-            <Notifications />
+          <div className="topbar-in">
+            <button type="button" ref={menuOpen} className="icon-btn mobile-only" aria-label="Open menu" aria-controls="workspace-navigation" aria-expanded={menu} onClick={() => setMenu(true)}><Icon name="menu" size={18} /></button>
+            <nav className="crumbs" aria-label="Breadcrumb">
+              {crumbs.map((c, i) => (
+                <span key={i} className="row-s" style={{ flexWrap: 'nowrap', gap: 6, minWidth: 0 }}>
+                  {i > 0 && <span className="sep">/</span>}
+                  {i === crumbs.length - 1 || !c.to ? <b className="ellipsis">{c.label}</b> : <Link to={c.to} className="ellipsis">{c.label}</Link>}
+                </span>
+              ))}
+            </nav>
+            <div className="top-actions">
+              <button type="button" className="search-trigger" onClick={() => setPalette(true)} aria-label="Search">
+                <Icon name="search" size={15} />
+                <span className="label">Search or jump to…</span>
+                <span className="kbd">{mac ? '⌘K' : 'Ctrl K'}</span>
+              </button>
+              <NetworkStatus />
+              <Notifications />
+            </div>
           </div>
         </header>
         <main className="main" id="main">

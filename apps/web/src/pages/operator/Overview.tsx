@@ -65,14 +65,13 @@ export default function Overview() {
       {phase === 'forming' && (
         <section className="card card-p">
           <div className="between" style={{ marginBottom: 14 }}>
-            <div><h3>The council is forming</h3><p className="small muted">Seat three custodians, at least two independent of the operator. Nothing can be approved until all three accept and the key is generated.</p></div>
+            <div><h3>The council is forming</h3><p className="small muted">Seat three custodians, at least two independent of the operator. A seat is live the moment you seat it. The nodes generate the key once all three are seated.</p></div>
             <Link className="btn sec" to={`${base}/council`}>Council and rules <Icon name="arrow" size={14} /></Link>
           </div>
           <Lifecycle
             steps={[
               { label: 'Seat custodians', detail: `${seated} of 3 seated`, state: seated === 3 ? 'done' : 'now' },
-              { label: 'Custodians accept', detail: `${accepted} of 3 accepted`, state: accepted === 3 ? 'done' : seated === 3 ? 'now' : 'todo' },
-              { label: 'Key generation', detail: 'Run by the nodes', state: council.data?.auditorKey ? 'done' : accepted === 3 ? 'now' : 'todo' },
+              { label: 'Key generation', detail: 'Run by the nodes', state: council.data?.auditorKey ? 'done' : seated === 3 ? 'now' : 'todo' },
               { label: 'Council active', detail: 'Warrants can be decided', state: 'todo' },
             ]}
           />
@@ -96,7 +95,7 @@ export default function Overview() {
             <ul className="checklist">
               <Check ok={s.integrations.identityVerification} label="Identity verification (Self)" help="People verify with their passport or ID card chip" />
               <Check ok={s.integrations.identityWebhook} label="Self webhook secret" help="Needed to accept verification results" />
-              <Check ok={s.integrations.email} label="Email" help="Codes, invitations and holder notices" />
+              <Check ok={s.integrations.email} label="Email" help="Codes, invitations, payments, warrants and council notices" />
               <Check ok={s.signers.kyc} label="Compliance service key" help="Records verification results on-chain" />
               <Check ok={s.signers.admin} label="Admin key" help="Seats custodians while the council forms" />
               <Check ok={s.signers.operator} label="Operator key" help="Opens proposals, suspends authorities" />

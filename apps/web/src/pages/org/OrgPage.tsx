@@ -111,10 +111,10 @@ export default function OrgPage() {
           </Sec>
         )}
         {o.kind === 'custodian' && (
-          <Sec title="Node" sub="Holds your share of the auditor key on your own infrastructure.">
+          <Sec title="Node" sub="Holds your share of the auditor key. Activate the node prepared for this organization.">
             {o.node_address ? (
               <dl className="kv"><dt>Address</dt><dd className="mono break">{o.node_address}</dd><dt>URL</dt><dd>{o.node_url}</dd></dl>
-            ) : <span className="small muted">No node registered yet.</span>}
+            ) : <span className="small muted">No node activated yet.</span>}
             <div><Link className="btn sec" to={`/org/${o.id}/node`}>Manage node <Icon name="arrow" size={14} /></Link></div>
           </Sec>
         )}

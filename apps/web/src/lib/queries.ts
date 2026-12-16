@@ -100,6 +100,10 @@ export interface Notice {
 
 export interface OrgDetail {
   organization: { id: string; kind: string; legal_name: string; country: string; authority_kind: string | null; status: string; node_address: string | null; node_url: string | null };
+  /** The running node this custodian should activate, when one is still free. */
+  offeredNode: { address: string; url: string; seat: number } | null;
+  /** Council seat of the activated node, or of the node offered before activation. */
+  nodeSeat: number | null;
   members: { id: string; name: string; email: string; role: string; created_at: string }[];
   invitations: { id: string; email: string; role: string; created_at: string; expires_at: string; accepted_at: string | null }[];
   account: { address: string; status: 'pending' | 'deployed' | 'failed'; deploy_tx: string | null; key_data: string } | null;

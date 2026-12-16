@@ -94,6 +94,10 @@ ACCOUNT_WASM=$("$STELLAR" contract upload --network $NET --source $P-admin --was
 FACTORY=$(deploy wd-account-factory wd_account_factory -- --account_wasm "$ACCOUNT_WASM" --verifier "$WEBAUTHN")
 
 # The archive starts at the first deployment's ledger: kept across redeploys.
+# Prepared custodian nodes stay with the deployment across redeploys.
+NODES=$(python3 -c "import json
+try: print(json.dumps(json.load(open('$OUT')).get('nodes') or []))
+except Exception: print('[]')")
 START=$(python3 -c "import json,sys
 try: print(json.load(open('$OUT')).get('startLedger') or '')
 except Exception: print('')")
@@ -126,7 +130,8 @@ cat > "$OUT" <<JSON
     "complianceDesk": "$DESK",
     "operator": "$OPERATOR",
     "relayers": [$(IFS=,; echo "${RELAYERS[*]}")]
-  }
+  },
+  "nodes": $NODES
 }
 JSON
 cat "$OUT"

@@ -10,6 +10,8 @@ export interface OpOrg {
   status: string;
   node_address: string | null;
   node_url: string | null;
+  /** Council seat of the node this custodian activated, when it is one of the prepared nodes. */
+  node_seat: number | null;
   members: number;
   verification: string | null;
   account: string | null;
