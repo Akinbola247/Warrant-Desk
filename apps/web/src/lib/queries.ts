@@ -108,6 +108,8 @@ export interface OrgDetail {
   invitations: { id: string; email: string; role: string; created_at: string; expires_at: string; accepted_at: string | null }[];
   account: { address: string; status: 'pending' | 'deployed' | 'failed'; deploy_tx: string | null; key_data: string } | null;
   verification: Verification;
+  /** True once verification is finished and the legal name can no longer change. */
+  nameLocked: boolean;
 }
 
 /** The signed-in person, or `null` when signed out. */

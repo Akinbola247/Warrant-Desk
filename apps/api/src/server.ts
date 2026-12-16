@@ -14,6 +14,7 @@ import { SelfApiError, WebhookSignatureError } from './self.js';
 import { Accounts } from './accounts.js';
 import { jsonSafe } from './archive.js';
 import type { DepositIntake } from './depositIntake.js';
+import { Faucet, FaucetError } from './faucet.js';
 import { type Mailer, NotConfigured } from './mailer.js';
 import { Notifier } from './notifier.js';
 import { offerNode } from './nodeOffer.js';
@@ -43,6 +44,7 @@ export interface Services {
   relayer?: Relayer;
   intake?: DepositIntake;
   notifier?: Notifier;
+  faucet?: Faucet;
 }
 
 export async function buildServer(s: Services) {
@@ -61,6 +63,7 @@ export async function buildServer(s: Services) {
   const accounts = new Accounts(db, cfg, relayer, kyc, app.log, s.intake);
   const view = new RegistryView(db, cfg.chain.contracts.registry, cfg.chain.contracts.policy);
   const opChain = new OperatorChain(db, cfg);
+  const faucet = s.faucet ?? new Faucet(db, cfg);
 
   await app.register(cookie);
   await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
@@ -83,6 +86,7 @@ export async function buildServer(s: Services) {
       return reply.status(502).send({ error: 'the identity provider refused the request; try again shortly' });
     }
     if (err instanceof RelayError) return reply.status(err.status).send({ error: err.message });
+    if (err instanceof FaucetError) return reply.status(err.status).send({ error: err.message });
     if (err instanceof HttpError || err instanceof AuthError) {
       return reply.status(err instanceof HttpError ? err.status : err.status).send({ error: err.message });
     }
@@ -118,6 +122,29 @@ export async function buildServer(s: Services) {
   const requireRole = async (userId: string, orgId: string, roles: string[]) => {
     const r = await db.query('select role from memberships where user_id = $1 and org_id = $2', [userId, orgId]);
     if (!r.rows[0] || !roles.includes(r.rows[0].role)) throw new HttpError(403, 'not allowed for this organization');
+  };
+
+  /** A person's name is fixed once Self has approved their identity. */
+  const personalNameLocked = async (userId: string) => (await kyc.status({ userId })).status === 'approved';
+
+  /**
+   * An organization's legal name is fixed once its verification is finished:
+   * a business when the compliance desk approves it, an authority once it is
+   * accredited, a custodian once it is seated. The operator has no such step.
+   */
+  const orgNameLocked = async (orgId: string, kind: string) => {
+    if (kind === 'business') return (await kyc.status({ orgId })).status === 'approved';
+    if (kind !== 'authority' && kind !== 'custodian') return false;
+    const event = kind === 'authority' ? 'requester_accredited' : 'custodian_seated';
+    const hit = await db.query(
+      `select 1 from accounts a
+       join event_accounts ea on ea.account = a.address
+       join events e on e.id = ea.event_id
+       where a.org_id = $1 and e.contract_id = $2 and e.name = $3
+       limit 1`,
+      [orgId, cfg.chain.contracts.registry, event],
+    );
+    return Boolean(hit.rowCount);
   };
 
   const requireOperator = async (userId: string) => {
@@ -484,6 +511,26 @@ export async function buildServer(s: Services) {
     return relayer.submit(c, signed, userId);
   });
 
+  // ------------------------------------------------------------ testnet USDC faucet
+
+  const faucetAccount = z.object({ address: z.string().regex(/^C[A-Z2-7]{55}$/) });
+
+  /** Whether this account can take test USDC today. */
+  app.get('/accounts/:address/faucet', async (req) => {
+    const userId = await requireUser(req);
+    const { address } = faucetAccount.parse(req.params);
+    return faucet.status(userId, address);
+  });
+
+  /** Sends 10 test USDC to the caller's deployed account. Once a day. */
+  app.post('/accounts/:address/faucet', { config: { rateLimit: { max: 30, timeWindow: '1 hour' } } }, async (req) => {
+    const userId = await requireUser(req);
+    const { address } = faucetAccount.parse(req.params);
+    const result = await faucet.drip(userId, address);
+    await audit(userId, 'faucet.drip', address, { amount: result.amount, hash: result.hash });
+    return result;
+  });
+
   // ------------------------------------------------------------ public archive and log
 
   const page = z.object({ after: z.string().optional(), limit: z.coerce.number().min(1).max(500).default(200) });
@@ -576,6 +623,19 @@ export async function buildServer(s: Services) {
       [userId],
     );
     return { notifications: r.rows };
+  });
+
+  /** The signed-in person can correct their name until identity verification is approved. */
+  app.put('/me/name', async (req) => {
+    const userId = await requireUser(req);
+    const { name: next } = z.object({ name }).parse(req.body);
+    if (await personalNameLocked(userId)) throw new HttpError(409, 'your name is fixed once your identity is verified');
+    const prev = (await db.query('select name from users where id = $1', [userId])).rows[0].name as string;
+    if (prev !== next) {
+      await db.query('update users set name = $2 where id = $1', [userId, next]);
+      await audit(userId, 'profile.name', userId, { from: prev, to: next });
+    }
+    return { name: next };
   });
 
   app.post('/me/notifications/:id/read', async (req) => {
@@ -720,7 +780,23 @@ export async function buildServer(s: Services) {
       offeredNode = offerNode(id, waiting, nodes, taken);
     }
     const nodeSeat = org.node_address ? nodes.findIndex((n) => n.address === org.node_address) + 1 || null : offeredNode?.seat ?? null;
-    return { organization: org, members, invitations, account, offeredNode, nodeSeat, verification: await kyc.status({ orgId: id }) };
+    return { organization: org, members, invitations, account, offeredNode, nodeSeat, verification: await kyc.status({ orgId: id }), nameLocked: await orgNameLocked(id, org.kind) };
+  });
+
+  /** Owners and admins can correct the legal name until the organization's verification is finished. */
+  app.put('/orgs/:id/name', async (req) => {
+    const userId = await requireUser(req);
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    await requireRole(userId, id, ['owner', 'admin']);
+    const { legalName } = z.object({ legalName: name }).parse(req.body);
+    const org = (await db.query('select kind, legal_name from organizations where id = $1', [id])).rows[0];
+    if (await orgNameLocked(id, org.kind)) throw new HttpError(409, 'the legal name is fixed once this organization is verified');
+    if (org.legal_name !== legalName) {
+      await db.query('update organizations set legal_name = $2 where id = $1', [id, legalName]);
+      await db.query('update accounts set label = $2 where org_id = $1', [id, legalName]);
+      await audit(userId, 'organization.name', id, { from: org.legal_name, to: legalName });
+    }
+    return { legalName };
   });
 
   /** An organization's owners and admins invite their own colleagues. */

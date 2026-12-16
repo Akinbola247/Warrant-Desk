@@ -1,11 +1,15 @@
 import { useSearchParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { api } from '../../lib/client';
 import { useMe } from '../../lib/queries';
 import { Banner, Icon, Note, PageHead, VSteps } from '../../ui/kit';
-import { SelfStart, VerificationSummary, VerificationTag, useSelfReturn } from '../../ui/verify';
+import { LegalNameEditor, SelfStart, VerificationSummary, VerificationTag, useSelfReturn } from '../../ui/verify';
 
 export default function Verify() {
   const me = useMe().data!;
+  const qc = useQueryClient();
   const v = me.verification;
+  const verified = v.status === 'approved';
   const [params] = useSearchParams();
   const result = params.get('result');
   const checking = useSelfReturn(result, v);
@@ -30,6 +34,20 @@ export default function Verify() {
         <section className="card">
           <div className="card-h"><div className="grow"><h3>{approved ? 'You are verified' : 'Verify with Self'}</h3><p>{approved ? 'Nothing more to do.' : 'About two minutes, with your phone and your passport or ID card.'}</p></div></div>
           <div className="card-b stack">
+            <div className="stack-s">
+              <span className="lbl">Legal name</span>
+              <LegalNameEditor
+                id="personal-name"
+                value={me.user.name}
+                canEdit
+                locked={verified}
+                help={verified ? 'Your identity is verified, so this name can no longer be changed.' : 'You can change this until your identity is verified.'}
+                onSave={async (name) => {
+                  await api('/me/name', { name }, 'PUT');
+                  await qc.invalidateQueries({ queryKey: ['me'] });
+                }}
+              />
+            </div>
             <VSteps
               steps={[
                 { title: 'Install Self and add your document', state: started || approved ? 'done' : 'now', body: 'Get the Self app (iOS or Android) and hold your passport or biometric ID card to your phone so it can read the chip.' },

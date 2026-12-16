@@ -7,24 +7,38 @@ Warrant Desk is a compliance operator for confidential USDC on Stellar. People a
 - **Everything is on the record.** Warrants, votes, disclosures, refusals, rule changes and the deny list are public on-chain. Account holders are told who looked at their money, when and under what instrument. Sealed warrants are unsealed when their embargo ends.
 - **Holders never depend on the operator.** Each holder's keys come from their passkey. Their balance can be rebuilt from the chain and the public event archive.
 
-It is built on the OpenZeppelin confidential token (`stellar-confidential` v0.8.0) and OpenZeppelin smart accounts (`stellar-accounts` v0.8.0). It runs on Stellar testnet today.
+It is built on the OpenZeppelin confidential token (`stellar-confidential` v0.8.0) and OpenZeppelin smart accounts (`stellar-accounts` v0.8.0). It runs on Stellar testnet today. The live site is [warrant-desk.fly.dev](https://warrant-desk.fly.dev).
+
+## What it offers
+
+| | |
+|---|---|
+| **A confidential wallet** | People and businesses hold and pay USDC. The balance and the amount of a payment are encrypted on-chain. Public USDC sent to the account moves into that confidential balance. |
+| **Try it** | On testnet, a signed-in account can take 10 USDC from the faucet once a day. It is not real money. Open the wallet afterward and it becomes confidential. |
+| **A name that locks** | A person can correct their name, and an owner or admin can correct an organization's legal name, until verification is finished. After that the name stays fixed. |
+| **Identity and business checks** | A person proves they are 18 or over and not sanctioned with Self, from the chip in a passport or ID card. A business is checked by the compliance desk. An unverified account can add and withdraw 500 USDC each way a month. |
+| **Warrants, not a back door** | An accredited authority files a warrant for one account and one period. Two of three custodians must approve it. The disclosed amounts are sealed to that authority. The holder is told. |
+| **A public record** | Filings, votes, disclosures, refusals, rule changes and the deny list are on Stellar. Anyone can read them without an account. |
+
+A legal name locks at a different moment for each kind of organization: a business when the compliance desk verifies it, an authority once it is accredited, a custodian once it is seated. The operator can always rename itself, because it has no verification step. There is no on-chain rename: the name used in an accreditation or a seating is the name at that moment.
 
 ---
 
 ## Contents
 
-1. [Parties](#parties)
-2. [System overview](#system-overview)
-3. [On-chain contracts](#on-chain-contracts)
-4. [Off-chain services](#off-chain-services)
-5. [Key flows](#key-flows)
-6. [Cryptography](#cryptography)
-7. [Trust model](#trust-model)
-8. [Known limitations](#known-limitations)
-9. [Repository layout](#repository-layout)
-10. [Running it](#running-it)
-11. [Testnet deployment](#testnet-deployment)
-12. [Status](#status)
+1. [What it offers](#what-it-offers)
+2. [Parties](#parties)
+3. [System overview](#system-overview)
+4. [On-chain contracts](#on-chain-contracts)
+5. [Off-chain services](#off-chain-services)
+6. [Key flows](#key-flows)
+7. [Cryptography](#cryptography)
+8. [Trust model](#trust-model)
+9. [Known limitations](#known-limitations)
+10. [Repository layout](#repository-layout)
+11. [Running it](#running-it)
+12. [Testnet deployment](#testnet-deployment)
+13. [Status](#status)
 
 ---
 
@@ -235,9 +249,9 @@ React, Vite and TanStack Query, against the API only. There is no local or sampl
 | Area | Screens | What they do |
 |---|---|---|
 | Everyone | Sign up, sign in, join | Email code then passkey; invitations skip the code. Sign-in is a passkey prompt |
-| You | Home, identity verification, access to my records, passkeys and accounts | Account deployment status; verification with Self (QR on desktop, the app on mobile) and the result as it lands; warrants naming your accounts and holder notices |
-| Wallet | Wallet (personal), wallet and payroll (businesses) | Opens the confidential balance with a register proof. Adds public USDC, makes incoming funds spendable, sends and withdraws with proofs generated in the browser. History is rebuilt from events with the viewing key and checked against the on-chain commitments |
-| Organization | Overview | Members and invitations, the organization's smart account, KYB for businesses |
+| You | Home, identity verification, access to my records, passkeys and accounts | Account deployment status; the person's name, editable until Self approves it; verification with Self (QR on desktop, the app on mobile) and the result as it lands; warrants naming your accounts and holder notices |
+| Wallet | Wallet (personal), wallet and payroll (businesses), USDC faucet | Opens the confidential balance with a register proof. On testnet, takes 10 USDC a day from the faucet. Adds public USDC, makes incoming funds spendable, sends and withdraws with proofs generated in the browser. History is rebuilt from events with the viewing key and checked against the on-chain commitments |
+| Organization | Overview | Members and invitations, the organization's smart account, and its legal name until verification locks it. KYB for businesses |
 | Authority | Warrants, file a warrant, warrant detail | Files `file_warrant` from the authority's account, with the legal instrument hashed on the device. Withdraws, unseals, and collects and opens disclosures in the browser |
 | Custodian | Warrants to review, council, node | `vote_warrant` with a public note, and a local hash check of the instrument. Proposal votes and `accept_nomination`. Activate the prepared node; seating puts that seat online |
 | Operator | Overview, organizations, council and rules, enforcement, staff audit trail | Service and signer health. Onboarding with owner invitations. Seating custodians while the council forms, then proposals with execute and withdraw. Deny list and suspensions |
@@ -279,7 +293,7 @@ React, Vite and TanStack Query, against the API only. There is no local or sampl
 
 ### 1. A person joins
 
-1. They enter their email and receive a 6-digit code. They create a passkey with user verification, and the API stores the credential.
+1. They enter their email, their name and a 6-digit code, then create a passkey. The name can be corrected until Self approves the identity; after that it cannot be changed.
 2. The API derives the account address from the passkey with the factory formula and records it as `pending`. The relayer calls `factory.create(0, key)`, and the account is live a few seconds later.
 3. They verify with Self: the app reads their passport or ID card chip and proves they are 18 or over and not on a sanctions list, revealing only the issuing country. On the signed result, the API calls `wd-policy.set_verified(account, person, basic, country)`.
 4. In the browser, a passkey PRF evaluation gives a 32-byte root secret. From it, `sk = HKDF(root, "spending-key/v2/<token>/<account>")` and `vk = Poseidon2(VK, sk, addr(token))`. The account registers `Y = sk·H` and `PVK = vk·H` with a register proof. The token records the council's key as its auditor.
@@ -288,6 +302,7 @@ The spending key is bound to the account as well as the token, so one person's p
 
 ### 2. Paying
 
+- **Faucet.** On testnet, the account can receive 10 USDC once a day from a shared faucet account. The server buys Circle testnet USDC with friendbot XLM and pays the smart account. A second request the same day is refused.
 - **Deposit.** USDC moves from the account into its receiving balance: public amount, policy-checked, limited by tier.
 - **Merge.** The receiving balance is added into the spendable balance. No proof is needed.
 - **Transfer.**
@@ -522,7 +537,7 @@ Each node's state key is in `.council/production/` (gitignored). Back it up offl
 | Contracts (7) | Done, with 47 unit tests; deployed to testnet |
 | SDK (cryptography, prover, wallet, threshold) | Done; 33 tests, including real proofs verified on testnet |
 | Custodian node | Done; 9 tests (three nodes over HTTP: DKG, disclosure opened end to end, refusals, sealed warrants, resharing) |
-| API (auth, KYC, accounts, relayer, archive, notices) | Done; 31 tests, including passkey sign-up, Self webhook signatures and one-document-one-account, account deployment, passkey-signed relayed calls on testnet, and one-origin serving |
+| API (auth, KYC, accounts, relayer, archive, notices, faucet) | Done; tests include passkey sign-up, Self webhook signatures and one-document-one-account, account deployment, passkey-signed relayed calls on testnet, a legal name that locks after verification, a once-a-day testnet faucet, and one-origin serving |
 | Web app | Every party's screens, the confidential wallet and payroll run on the API and the chain. Proofs are generated in the browser. Pages load on demand; the Stellar SDK, signing code and prover load only where they are used (first load about 360 kB) |
 | Wallet on testnet | Passing end to end against the live council (`wallet.test.ts`: register, deposit, merge, pay, withdraw, rebuild from events, checked against the on-chain commitments) |
 | Council on testnet | Fresh contracts deployed 2026-12-16. Accreditation delay is 0 for the demo. A seat is live when the operator seats it |

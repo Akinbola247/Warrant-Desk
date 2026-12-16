@@ -13,6 +13,47 @@ const STATUS: Record<Verification['status'], [Parameters<typeof Tag>[0]['tone'],
   rejected: ['bad', 'Not accepted'],
 };
 
+/** A legal name that stays editable until verification finishes, then locks. */
+export function LegalNameEditor({
+  id,
+  value,
+  canEdit,
+  locked,
+  help,
+  onSave,
+}: {
+  id: string;
+  value: string;
+  canEdit: boolean;
+  locked: boolean;
+  help: string;
+  onSave: (name: string) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const save = useAction(() => onSave(draft.trim()));
+  if (!canEdit || locked) {
+    return (
+      <div className="stack-xs">
+        <span>{value}</span>
+        {locked && <span className="small muted">{help}</span>}
+      </div>
+    );
+  }
+  return (
+    <div className="stack-s">
+      <div className="row" style={{ flexWrap: 'nowrap' }}>
+        <input id={id} className="in" style={{ flex: '1 1 auto' }} value={draft} maxLength={120} onChange={(e) => setDraft(e.target.value)} />
+        <button type="button" className="btn sec" disabled={save.busy || !draft.trim() || draft.trim() === value} onClick={() => save.run()}>
+          {save.busy && <Spinner />}Save
+        </button>
+      </div>
+      <span className="small muted">{help}</span>
+      <ErrorNote error={save.error} />
+    </div>
+  );
+}
+
 export function VerificationTag({ v }: { v: Verification }) {
   const [tone, label] = STATUS[v.status] ?? ['mut', v.status];
   return (

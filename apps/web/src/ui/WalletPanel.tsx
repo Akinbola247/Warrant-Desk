@@ -361,8 +361,9 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
                 <div className="stack-s">
                   <p className="small" style={{ margin: 0, fontWeight: 600 }}>Deposit address</p>
                   <p className="small muted" style={{ margin: 0 }}>
-                    Share this to get paid in USDC — employers, wallets, and{chain.network === 'testnet' ? ' the Circle faucet' : ' exchanges'}.
-                    Funds land in your wallet and move into confidential when you open it (passkey confirms).
+                    Share this to get paid in USDC — employers, wallets, and exchanges.
+                    {chain.network === 'testnet' && <> For a small amount to try the wallet, use the <Link to={account.org_id ? `/org/${account.org_id}/faucet` : '/faucet'}>USDC faucet</Link>.</>}
+                    {' '}Funds land in your wallet and move into confidential when you open it (passkey confirms).
                   </p>
                   {account.deposit_g ? (
                     <div className="hash row-s" style={{ justifyContent: 'space-between' }}>

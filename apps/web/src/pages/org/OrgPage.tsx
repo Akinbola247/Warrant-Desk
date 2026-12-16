@@ -7,7 +7,7 @@ import { useOrgContext } from '../../lib/useOrg';
 import { ago, dateTime } from '../../lib/format';
 import { Avatar, Banner, Country, Dialog, Empty, ErrorNote, Field, Icon, type Invitation, InvitationResult, Loading, Note, PageHead, Spinner, Tag, useAction, useToast } from '../../ui/kit';
 import { KIND_LABEL as WS_KIND } from '../../lib/workspace';
-import { BusinessForm, VerificationSummary } from '../../ui/verify';
+import { BusinessForm, LegalNameEditor, VerificationSummary } from '../../ui/verify';
 import { AccountCard } from '../me/Home';
 import { AccountAccess } from './AccountAccess';
 
@@ -23,6 +23,13 @@ const ROLE_HELP: Record<string, string> = {
   officer: 'Acts for the organization',
   member: 'Can view',
 };
+
+function nameHelp(kind: string, locked: boolean) {
+  if (kind === 'business') return locked ? 'This business is verified, so its legal name can no longer be changed.' : 'Owners and admins can change this until the business is verified.';
+  if (kind === 'authority') return locked ? 'This authority is accredited, so its legal name can no longer be changed.' : 'Owners and admins can change this until the authority is accredited.';
+  if (kind === 'custodian') return locked ? 'This organization is seated, so its legal name can no longer be changed.' : 'Owners and admins can change this until the organization is seated.';
+  return 'Owners and admins can change this name.';
+}
 
 function Sec({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
   return (
@@ -82,7 +89,21 @@ export default function OrgPage() {
       <section className="card">
         <Sec title="Profile" sub={KIND_NOTE[o.kind] ?? ''}>
           <dl className="kv">
-            <dt>Legal name</dt><dd>{o.legal_name}</dd>
+            <dt>Legal name</dt>
+            <dd>
+              <LegalNameEditor
+                id="org-legal-name"
+                value={o.legal_name}
+                canEdit={ctx.isAdmin}
+                locked={d.nameLocked}
+                help={nameHelp(o.kind, d.nameLocked)}
+                onSave={async (legalName) => {
+                  await api(`/orgs/${o.id}/name`, { legalName }, 'PUT');
+                  await Promise.all([qc.invalidateQueries({ queryKey: ['org', o.id] }), qc.invalidateQueries({ queryKey: ['me'] })]);
+                  say('Legal name updated');
+                }}
+              />
+            </dd>
             <dt>Kind</dt><dd>{WS_KIND[o.kind as keyof typeof WS_KIND] ?? o.kind}{o.authority_kind && ` · ${o.authority_kind.replace(/_/g, ' ')}`}</dd>
             <dt>Country</dt><dd><Country code={o.country} /></dd>
           </dl>

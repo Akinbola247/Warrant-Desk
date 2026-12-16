@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import type { AccountRow, Me } from '../../lib/client';
+import { type AccountRow, type Me, chain } from '../../lib/client';
 import { useCouncil, useMe, useMyWarrants } from '../../lib/queries';
 import { KIND_LABEL, homeOf, useAttention } from '../../lib/workspace';
 import { ago } from '../../lib/format';
@@ -104,6 +104,13 @@ export default function Home() {
               : <p>{mine.isError ? 'Couldn’t load access history.' : mine.isPending ? 'Checking access history…' : 'No warrants visible for your account.'}</p>}
             <Link to="/access">View access history <Icon name="arrow" size={14} /></Link>
           </div>
+          {chain.network === 'testnet' && (
+            <div className="desk-status-item">
+              <div className="desk-status-label"><h3><Icon name="download" size={16} /> Test USDC</h3></div>
+              <p>10 USDC a day, so you can try a payment. It is not real money.</p>
+              <Link to="/faucet">Open the faucet <Icon name="arrow" size={14} /></Link>
+            </div>
+          )}
         </section>
       </div>
 

@@ -8,6 +8,7 @@ import { connect, migrate } from './db.js';
 import type { Mail, Mailer } from './mailer.js';
 import { Notifier } from './notifier.js';
 import { signWebhook } from './self.js';
+import { Faucet } from './faucet.js';
 import { buildServer } from './server.js';
 import { SoftAuthenticator } from './test/authenticator.js';
 
@@ -22,12 +23,22 @@ const cfg = loadConfig({
 });
 const sent: Mail[] = [];
 const mailer: Mailer = { configured: true, send: async (m) => void sent.push(m) };
+class TestFaucet extends Faucet {
+  fail = false;
+  readonly sent: string[] = [];
+  protected override async deliver(account: string): Promise<string> {
+    if (this.fail) throw new Error('dex down');
+    this.sent.push(account);
+    return 'faucet-tx';
+  }
+}
+const testFaucet = new TestFaucet(db, cfg);
 let app: Awaited<ReturnType<typeof buildServer>>;
 
 beforeAll(async () => {
   await db.query('drop schema public cascade; create schema public;');
   await migrate(db);
-  app = await buildServer({ db, cfg, mailer });
+  app = await buildServer({ db, cfg, mailer, faucet: testFaucet });
 });
 afterAll(async () => {
   await app.close();
@@ -40,6 +51,8 @@ const cookieOf = (res: { cookies: { name: string; value: string }[] }) => {
 };
 const post = (path: string, payload?: object, cookie = '') =>
   app.inject({ method: 'POST', url: path, payload: payload ?? {}, headers: cookie ? { cookie } : {} });
+const put = (path: string, payload: object, cookie = '') =>
+  app.inject({ method: 'PUT', url: path, payload, headers: cookie ? { cookie } : {} });
 const get = (path: string, cookie = '') => app.inject({ method: 'GET', url: path, headers: cookie ? { cookie } : {} });
 
 async function signUp(email: string, name: string) {
@@ -117,6 +130,55 @@ describe('passkey accounts', () => {
     const response = device.get(opts.options);
     expect((await post('/auth/login', { challengeId: opts.challengeId, response })).statusCode).toBe(200);
     expect((await post('/auth/login', { challengeId: opts.challengeId, response })).statusCode).toBe(400);
+  });
+});
+
+describe('legal names', () => {
+  it('lets a person change their name until identity verification is approved', async () => {
+    const { cookie, userId } = await signUp('nola@example.org', 'Nola Ade');
+    expect((await put('/me/name', { name: 'Nola Adeyemi' }, cookie)).json()).toEqual({ name: 'Nola Adeyemi' });
+    expect((await get('/me', cookie)).json().user.name).toBe('Nola Adeyemi');
+    expect((await put('/me/name', { name: '  ' }, cookie)).statusCode).toBe(400);
+
+    await db.query(
+      `insert into verifications (user_id, external_user_id, provider, status, tier, country) values ($1, $2, 'self', 'approved', 'basic', 'NG')`,
+      [userId, `user-${userId}`],
+    );
+    const locked = await put('/me/name', { name: 'Someone Else' }, cookie);
+    expect(locked.statusCode).toBe(409);
+    expect((await get('/me', cookie)).json().user.name).toBe('Nola Adeyemi');
+  });
+
+  it('lets an owner rename an organization until its verification is finished', async () => {
+    const { cookie, userId } = await signUp('firm@example.org', 'Firm Owner');
+    const business = (await db.query(`insert into organizations (kind, legal_name, country) values ('business', 'Old Books Ltd', 'GB') returning id`)).rows[0];
+    const authority = (await db.query(`insert into organizations (kind, legal_name, country, authority_kind) values ('authority', 'Old Revenue', 'GB', 'tax_authority') returning id`)).rows[0];
+    await db.query(`insert into memberships (user_id, org_id, role) values ($1, $2, 'owner'), ($1, $3, 'admin')`, [userId, business.id, authority.id]);
+    const member = await signUp('clerk@example.org', 'Clerk');
+    await db.query(`insert into memberships (user_id, org_id, role) values ($1, $2, 'member')`, [member.userId, business.id]);
+
+    expect((await put(`/orgs/${business.id}/name`, { legalName: 'New Books Ltd' }, cookie)).json()).toEqual({ legalName: 'New Books Ltd' });
+    expect((await get(`/orgs/${business.id}`, cookie)).json()).toMatchObject({ organization: { legal_name: 'New Books Ltd' }, nameLocked: false });
+    expect((await put(`/orgs/${business.id}/name`, { legalName: 'Clerk Books' }, member.cookie)).statusCode).toBe(403);
+
+    await db.query(
+      `insert into verifications (org_id, external_user_id, provider, status, tier, country) values ($1, $2, 'desk', 'approved', 'full', 'GB')`,
+      [business.id, `org-${business.id}`],
+    );
+    expect((await get(`/orgs/${business.id}`, cookie)).json().nameLocked).toBe(true);
+    expect((await put(`/orgs/${business.id}/name`, { legalName: 'After Ltd' }, cookie)).statusCode).toBe(409);
+    expect((await db.query('select legal_name from organizations where id = $1', [business.id])).rows[0].legal_name).toBe('New Books Ltd');
+
+    const address = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
+    await db.query(`insert into accounts (address, org_id, label, status) values ($1, $2, 'Old Revenue', 'deployed')`, [address, authority.id]);
+    await db.query(
+      `insert into events (id, contract_id, ledger, closed_at, tx_hash, name, topics_xdr, value_xdr, data)
+       values ('acct-1', $1, 1, now(), 'tx', 'requester_accredited', '{}', '', '{}')`,
+      [cfg.chain.contracts.registry],
+    );
+    await db.query(`insert into event_accounts (event_id, account) values ('acct-1', $1)`, [address]);
+    expect((await get(`/orgs/${authority.id}`, cookie)).json().nameLocked).toBe(true);
+    expect((await put(`/orgs/${authority.id}/name`, { legalName: 'New Revenue' }, cookie)).statusCode).toBe(409);
   });
 });
 
@@ -243,6 +305,42 @@ describe('holder notices', () => {
     expect(bobNotes.map((n) => n.kind)).toEqual(['payment_received']);
     expect(bobNotes[0].body).not.toMatch(/\d+(\.\d+)? USDC/);
     expect(sent.length - before).toBe(4);
+  });
+});
+
+describe('testnet faucet', () => {
+  it('sends test USDC once a day to your own deployed account', async () => {
+    const { cookie, userId } = await signUp('drip@example.org', 'Drip User');
+    const other = await signUp('other-drip@example.org', 'Other');
+    const address = cfg.chain.contracts.token;
+    await db.query(`insert into accounts (address, user_id, label, status) values ($1, $2, 'Personal account', 'pending')`, [address, userId]);
+
+    expect((await post(`/accounts/${address}/faucet`, {}, cookie)).statusCode).toBe(409);
+    expect(testFaucet.sent).toEqual([]);
+
+    await db.query(`update accounts set status = 'deployed' where address = $1`, [address]);
+    expect((await get(`/accounts/${address}/faucet`, cookie)).json()).toMatchObject({ amount: '100000000', state: 'ready', nextAt: null });
+    expect((await post(`/accounts/${address}/faucet`, {}, other.cookie)).statusCode).toBe(403);
+
+    testFaucet.fail = true;
+    expect((await post(`/accounts/${address}/faucet`, {}, cookie)).statusCode).toBe(502);
+    expect(testFaucet.sent).toEqual([]);
+    testFaucet.fail = false;
+
+    const sent = await post(`/accounts/${address}/faucet`, {}, cookie);
+    expect(sent.statusCode).toBe(200);
+    expect(sent.json()).toMatchObject({ hash: 'faucet-tx', amount: '100000000' });
+    expect(testFaucet.sent).toEqual([address]);
+    expect((await get(`/accounts/${address}/faucet`, cookie)).json().state).toBe('cooling');
+    expect((await post(`/accounts/${address}/faucet`, {}, cookie)).statusCode).toBe(429);
+    expect(testFaucet.sent).toEqual([address]);
+
+    const org = (await db.query(`insert into organizations (kind, legal_name, country) values ('business', 'Faucet Books', 'GB') returning id`)).rows[0];
+    const orgAccount = cfg.chain.contracts.registry;
+    await db.query(`insert into accounts (address, org_id, label, status) values ($1, $2, 'Faucet Books', 'deployed')`, [orgAccount, org.id]);
+    await db.query(`insert into memberships (user_id, org_id, role) values ($1, $2, 'member')`, [userId, org.id]);
+    expect((await post(`/accounts/${orgAccount}/faucet`, {}, cookie)).statusCode).toBe(200);
+    expect((await post(`/accounts/${orgAccount}/faucet`, {}, other.cookie)).statusCode).toBe(403);
   });
 });
 
