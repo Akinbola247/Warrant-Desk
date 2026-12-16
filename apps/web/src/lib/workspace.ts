@@ -40,17 +40,16 @@ export function homeOf(ws: Workspace): string {
 
 export interface NavItem { to: string; label: string; /** Shorter label for the public header, where the full name does not fit. */ short?: string; icon: string; end?: boolean; badge?: number }
 
-const faucetNav = (to: string): NavItem[] => (chain.network === 'testnet' ? [{ to, label: 'USDC faucet', icon: 'download' }] : []);
+const faucetNav = (to: string): NavItem[] => (chain.network === 'testnet' ? [{ to, label: 'Get test USDC', icon: 'download' }] : []);
 
 export function navFor(ws: Workspace, badges: Record<string, number> = {}): NavItem[] {
   if (ws.kind === 'personal') {
     return [
-      { to: '/home', label: 'Overview', icon: 'home' },
-      { to: '/wallet', label: 'Wallet', icon: 'wallet' },
+      { to: '/home', label: 'Home', icon: 'home', end: true },
       ...faucetNav('/faucet'),
-      { to: '/access', label: 'Access to my records', icon: 'eye', badge: badges.notices },
       { to: '/verify', label: 'Identity', icon: 'scan' },
-      { to: '/security', label: 'Passkeys and accounts', icon: 'fingerprint' },
+      { to: '/access', label: 'My records', icon: 'eye', badge: badges.notices },
+      { to: '/security', label: 'Passkeys', icon: 'fingerprint' },
     ];
   }
   const id = ws.org.id;

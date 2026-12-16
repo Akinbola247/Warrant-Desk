@@ -349,6 +349,7 @@ export function AppShell() {
           </div>
           <div className="side-group">
             <div className="side-title">Public record</div>
+            {ws.kind === 'personal' && <p className="side-note">Anyone can read these. They are not tasks for you.</p>}
             {PUBLIC_NAV.map((i) => <SideLink key={i.to} item={i} />)}
           </div>
         </nav>

@@ -9,7 +9,6 @@ const Home = lazy(() => import('./pages/me/Home'));
 const Verify = lazy(() => import('./pages/me/Verify'));
 const Access = lazy(() => import('./pages/me/Access'));
 const Security = lazy(() => import('./pages/me/Security'));
-const WalletPage = lazy(() => import('./pages/me/WalletPage'));
 const Faucet = lazy(() => import('./pages/me/Faucet'));
 const OrgWallet = lazy(() => import('./pages/org/OrgWallet'));
 const Payroll = lazy(() => import('./pages/org/Payroll'));
@@ -49,7 +48,7 @@ export default function App() {
           <Route path="/verify" element={<Verify />} />
           <Route path="/access" element={<Access />} />
           <Route path="/security" element={<Security />} />
-          <Route path="/wallet" element={<WalletPage />} />
+          <Route path="/wallet" element={<Navigate to="/home" replace />} />
           <Route path="/faucet" element={<Faucet />} />
           <Route path="/org/:orgId/wallet" element={<OrgWallet />} />
           <Route path="/org/:orgId/faucet" element={<Faucet />} />

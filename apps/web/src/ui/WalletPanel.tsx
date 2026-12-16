@@ -295,8 +295,8 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
         {(!known || loadError != null) && !wallet && (
           <div className="card-b stack">
             <div className="row" style={{ gap: 16, alignItems: 'center' }}>
-              <p className="small muted grow" style={{ margin: 0 }}>This sign-in did not open the balance. Open it once. The next sign-in does it with that same passkey, and it is only asked for again when you move money.</p>
-              <button className="btn pri" onClick={() => openWallet.run()} disabled={busy || !canSign || Boolean(blocked) || Boolean(ownDenial)}>{openWallet.busy ? <Spinner /> : <Icon name="fingerprint" size={16} />}{openWallet.busy ? 'Opening…' : 'Open wallet'}</button>
+              <p className="small muted grow" style={{ margin: 0 }}>This sign-in did not unlock the balance. Unlock it once with your passkey. The next sign-in does it on its own, and the passkey is only asked for again when you move money.</p>
+              <button className="btn pri" onClick={() => openWallet.run()} disabled={busy || !canSign || Boolean(blocked) || Boolean(ownDenial)}>{openWallet.busy ? <Spinner /> : <Icon name="fingerprint" size={16} />}{openWallet.busy ? 'Unlocking…' : 'Unlock balance'}</button>
             </div>
             <Steps steps={steps} done={!openWallet.busy && !openWallet.error} />
             <ErrorNote error={openWallet.error ?? loadError} />
@@ -362,7 +362,7 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
                   <p className="small" style={{ margin: 0, fontWeight: 600 }}>Deposit address</p>
                   <p className="small muted" style={{ margin: 0 }}>
                     Share this to get paid in USDC — employers, wallets, and exchanges.
-                    {chain.network === 'testnet' && <> For a small amount to try the wallet, use the <Link to={account.org_id ? `/org/${account.org_id}/faucet` : '/faucet'}>USDC faucet</Link>.</>}
+                    {chain.network === 'testnet' && <> To try a payment, <Link to={account.org_id ? `/org/${account.org_id}/faucet` : '/faucet'}>get 10 test USDC</Link>.</>}
                     {' '}Funds land in your wallet and move into confidential when you open it (passkey confirms).
                   </p>
                   {account.deposit_g ? (

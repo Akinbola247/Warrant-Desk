@@ -3,8 +3,9 @@ import { type AccountRow, type Me, chain } from '../../lib/client';
 import { useCouncil, useMe, useMyWarrants } from '../../lib/queries';
 import { KIND_LABEL, homeOf, useAttention } from '../../lib/workspace';
 import { ago } from '../../lib/format';
-import { AccountLink, Banner, Empty, Icon, Tag, TxLink, WarrantTag } from '../../ui/kit';
+import { AccountLink, Banner, Icon, Loading, Tag, TxLink, WarrantTag } from '../../ui/kit';
 import { VerificationTag } from '../../ui/verify';
+import { WalletPanel } from '../../ui/WalletPanel';
 import { WsMark } from '../../ui/shell';
 
 export function AccountStatus({ a }: { a: AccountRow | Me['accounts'][number] }) {
@@ -29,20 +30,21 @@ export default function Home() {
   const me = useMe().data!;
   const council = useCouncil();
   const mine = useMyWarrants();
-  const { items, badges, pending, incomplete } = useAttention();
+  const { items: attention, badges, pending, incomplete } = useAttention();
+  const items = attention.filter((i) => i.id !== 'verify');
   const personal = me.accounts.find((a) => a.org_id === null);
   const latest = mine.data?.warrants[0];
-  const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
   const orgCount = (id: string, kind: string) => (kind === 'operator' ? badges.operator ?? 0 : (badges[`review:${id}`] ?? 0) + (badges[`council:${id}`] ?? 0) + (badges[`collect:${id}`] ?? 0));
+
+  const canSign = personal ? me.passkeys.some((p) => p.credential_id === personal.credential_id) : false;
 
   return (
     <div className="desk-overview">
       <header className="desk-overview-head">
         <div>
-          <h1>Overview</h1>
-          <p>Personal workspace <span aria-hidden="true">/</span> {today}</p>
+          <h1>Home</h1>
+          <p>Your confidential USDC. The balance is encrypted. Only you can read it, and an authority only with an approved warrant.</p>
         </div>
-        <Link className="btn pri" to="/wallet"><Icon name="wallet" size={17} /> Open wallet</Link>
       </header>
 
       {council.data && council.data.phase !== 'active' && (
@@ -53,22 +55,23 @@ export default function Home() {
           action={<Link className="btn sm sec" to="/public/council">View council</Link>}
         >
           {council.data.phase === 'forming'
-            ? 'Confidential balances open once three custodians, two of them independent of the operator, have generated the auditor key together.'
-            : 'Warrants can still be filed; disclosures resume when the new shares are posted.'}
+            ? 'Your balance can be opened once three custodians, two of them independent of the operator, have created the key together. Until then you can still look around.'
+            : 'Warrants can still be filed. Opening a record resumes when the new key shares are posted.'}
         </Banner>
       )}
 
-      <div className="desk-overview-grid">
+      {personal ? (
+        <WalletPanel account={personal} verification={me.verification} canSign={canSign} verifyLink="/verify" />
+      ) : (
+        <Loading what="Preparing your account" />
+      )}
+
+      {(items.length > 0 || pending || incomplete) && (
         <section className="card desk-queue" aria-labelledby="desk-attention">
           <div className="card-h">
-            <div className="grow"><h2 id="desk-attention">Needs your attention</h2><p>Tasks for you and your organizations.</p></div>
+            <div className="grow"><h2 id="desk-attention">Needs you</h2><p>Things waiting on you, here or in an organization you belong to.</p></div>
             {items.length > 0 && <span className="count warn">{items.length}</span>}
           </div>
-          {!items.length && (
-            <Empty icon={pending ? 'clock' : incomplete ? 'alert' : 'checkCircle'} title={pending ? 'Checking for tasks…' : incomplete ? 'Couldn’t load all tasks' : 'You’re all caught up'}>
-              {!pending && !incomplete && 'Warrants to review, proposals to vote on, and notices about your records will appear here.'}
-            </Empty>
-          )}
           {items.length > 0 && (
             <ul className="desk-task-list">
               {items.map((i) => (
@@ -85,38 +88,51 @@ export default function Home() {
               ))}
             </ul>
           )}
-          {items.length > 0 && (pending || incomplete) && <p className="desk-queue-status" role="status">{pending ? 'Checking for more tasks…' : 'Some tasks couldn’t be loaded.'}</p>}
+          {(pending || incomplete) && <p className="desk-queue-status" role="status">{pending ? 'Checking for more…' : 'Some of these could not be loaded.'}</p>}
         </section>
+      )}
 
-        <section className="card desk-status" aria-labelledby="desk-account">
-          <div className="card-h"><h2 id="desk-account">Account at a glance</h2></div>
-          <div className="desk-status-item">
-            <div className="desk-status-label"><h3><Icon name="wallet" size={16} /> Stellar account</h3>{personal && <AccountStatus a={personal} />}</div>
-            {personal ? <AccountLink id={personal.address} /> : <p>No personal account yet.</p>}
+      <section className="stack-s" aria-labelledby="how-it-works">
+        <div className="section-h"><h2 id="how-it-works">How this works</h2></div>
+        <div className="grid3">
+          <div className="card card-p stack-s">
+            <span className="ic-tile sm brand"><Icon name="download" size={15} /></span>
+            <b>1. Get USDC</b>
+            <p className="small muted">{chain.network === 'testnet' ? 'Take 10 test USDC a day. It is not real money. Or receive USDC at your deposit address.' : 'Receive USDC at your deposit address.'}</p>
+            {chain.network === 'testnet' && <Link className="row-s" to="/faucet" style={{ fontSize: 14 }}>Get test USDC <Icon name="arrow" size={14} /></Link>}
           </div>
-          <div className="desk-status-item">
-            <div className="desk-status-label"><h3><Icon name="scan" size={16} /> Identity</h3><VerificationTag v={me.verification} /></div>
-            <Link to="/verify">View verification <Icon name="arrow" size={14} /></Link>
+          <div className="card card-p stack-s">
+            <span className="ic-tile sm"><Icon name="lock" size={15} /></span>
+            <b>2. It becomes confidential</b>
+            <p className="small muted">Your passkey opens the balance on this device. A payment hides the amount. The network only sees that it happened.</p>
           </div>
-          <div className="desk-status-item">
-            <div className="desk-status-label"><h3><Icon name="eye" size={16} /> Record access</h3>{mine.data && <Tag tone={mine.data.warrants.length ? 'warn' : 'mut'}>{mine.data.warrants.length} warrant{mine.data.warrants.length === 1 ? '' : 's'}</Tag>}</div>
-            {latest ? <p className="row-s">#{latest.id}{latest.requesterName && ` · ${latest.requesterName}`} <WarrantTag status={latest.status} /></p>
-              : <p>{mine.isError ? 'Couldn’t load access history.' : mine.isPending ? 'Checking access history…' : 'No warrants visible for your account.'}</p>}
-            <Link to="/access">View access history <Icon name="arrow" size={14} /></Link>
+          <div className="card card-p stack-s">
+            <span className="ic-tile sm"><Icon name="scale" size={15} /></span>
+            <b>3. A warrant is the only way in</b>
+            <p className="small muted">An authority names one account and one period. Two of three custodians must agree. You are told, and it shows under My records.</p>
+            <Link className="row-s" to="/access" style={{ fontSize: 14 }}>My records <Icon name="arrow" size={14} /></Link>
           </div>
-          {chain.network === 'testnet' && (
-            <div className="desk-status-item">
-              <div className="desk-status-label"><h3><Icon name="download" size={16} /> Test USDC</h3></div>
-              <p>10 USDC a day, so you can try a payment. It is not real money.</p>
-              <Link to="/faucet">Open the faucet <Icon name="arrow" size={14} /></Link>
-            </div>
-          )}
-        </section>
-      </div>
+        </div>
+      </section>
+
+      <section className="card desk-status" aria-labelledby="desk-account">
+        <div className="card-h"><h2 id="desk-account">Your account</h2></div>
+        <div className="desk-status-item">
+          <div className="desk-status-label"><h3><Icon name="scan" size={16} /> Identity</h3><VerificationTag v={me.verification} /></div>
+          <p>{me.verification.status === 'approved' ? 'Verified. Your name is now fixed, and your monthly limit is higher.' : 'Optional until you want a higher monthly limit, or to act for a business. You can correct your name until then.'}</p>
+          <Link to="/verify">{me.verification.status === 'approved' ? 'View identity' : 'Verify identity'} <Icon name="arrow" size={14} /></Link>
+        </div>
+        <div className="desk-status-item">
+          <div className="desk-status-label"><h3><Icon name="eye" size={16} /> My records</h3>{mine.data && <Tag tone={mine.data.warrants.length ? 'warn' : 'mut'}>{mine.data.warrants.length} warrant{mine.data.warrants.length === 1 ? '' : 's'}</Tag>}</div>
+          {latest ? <p className="row-s">#{latest.id}{latest.requesterName && ` · ${latest.requesterName}`} <WarrantTag status={latest.status} /></p>
+            : <p>{mine.isError ? 'Could not load this.' : mine.isPending ? 'Checking…' : 'No authority has asked to see your account.'}</p>}
+          <Link to="/access">See who looked <Icon name="arrow" size={14} /></Link>
+        </div>
+      </section>
 
       {me.organizations.length > 0 && (
         <section className="stack desk-orgs" aria-labelledby="desk-organizations">
-          <div className="section-h"><div><h2 id="desk-organizations">Organization workspaces</h2><p>Open a workspace to see its tools and tasks.</p></div></div>
+          <div className="section-h"><div><h2 id="desk-organizations">Organizations</h2><p>Open one for its own wallet, warrants, or reviews.</p></div></div>
           <div className="desk-org-list">
             {me.organizations.map((o) => {
               const n = orgCount(o.id, o.kind);

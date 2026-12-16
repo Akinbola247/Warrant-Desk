@@ -8,7 +8,7 @@ export default function Security() {
   const deviceBound = me.passkeys.some((p) => p.device_type !== 'multiDevice');
   return (
     <div className="stack-l">
-      <PageHead title="Passkeys and accounts" sub="Your passkey signs you in, controls your Stellar accounts, and derives the keys of your confidential balance on your device. There is no password to steal." />
+      <PageHead title="Passkeys" sub="Your passkey signs you in and controls your account. It also unlocks the confidential balance on this device. There is no password." />
       {deviceBound && (
         <Banner tone="warn" icon="alert" title="A device-bound passkey cannot be recovered">
           If you lose this device you lose control of the accounts it signs for. Prefer a passkey synced by your platform (iCloud Keychain, Google Password Manager, 1Password) or keep a second security key.

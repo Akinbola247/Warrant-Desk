@@ -25,8 +25,8 @@ export default function Access() {
   return (
     <div className="stack-l">
       <PageHead
-        title="Access to my records"
-        sub="Every request by an authority to see your transactions. Each needs a legal instrument, covers one account and one period, and needs two of three custodians to approve it."
+        title="My records"
+        sub="Every request by an authority to see your transactions. Each one names one account and one period, and two of three custodians have to approve it. You are told."
       />
       {active > 0 && <Banner tone="warn" icon="scale" title={`${active} warrant${active === 1 ? '' : 's'} naming your account ${active === 1 ? 'is' : 'are'} open`}>If you believe a warrant is wrong, you can contest it with the filing authority. Its reference is on the warrant.</Banner>}
 

@@ -20,7 +20,7 @@ export default function Faucet() {
   const [toast, say] = useToast();
   const [hash, setHash] = useState<string | null>(null);
   const account = ws.kind === 'personal' ? me.accounts.find((a) => a.org_id === null) : me.accounts.find((a) => a.org_id === ws.org.id);
-  const walletTo = ws.kind === 'personal' ? '/wallet' : `/org/${ws.org.id}/wallet`;
+  const walletTo = ws.kind === 'personal' ? '/home' : `/org/${ws.org.id}/wallet`;
   const settingsTo = ws.kind === 'personal' ? '/home' : `/org/${ws.org.id}`;
   const status = useQuery({
     queryKey: ['faucet', account?.address],
@@ -38,8 +38,8 @@ export default function Faucet() {
     <div className="stack-l">
       {toast}
       <PageHead
-        title="USDC faucet"
-        sub="Test USDC so you can try a payment. It is not real money, and it only exists on Stellar testnet. Each account can take 10 USDC once a day."
+        title="Get test USDC"
+        sub="Test money so you can try a payment. It is not real. Each account can take 10 USDC once a day, then open Home and it moves into your confidential balance."
       />
       {chain.network !== 'testnet' ? (
         <Note tone="info">The faucet is not available on this network.</Note>
@@ -67,7 +67,7 @@ export default function Faucet() {
                   {claim.busy ? <Spinner /> : <Icon name="download" size={15} />}
                   {claim.busy ? 'Sending test USDC…' : 'Send 10 USDC'}
                 </button>
-                <Link className="btn sec" to={walletTo}>Open wallet</Link>
+                <Link className="btn sec" to={walletTo}>{ws.kind === 'personal' ? 'Back to Home' : 'Open wallet'}</Link>
               </div>
             )}
             {claim.busy && <span className="small muted">Buying test USDC on Stellar and sending it to your account. This can take a minute the first time.</span>}
