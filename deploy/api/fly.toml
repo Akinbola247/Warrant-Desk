@@ -1,0 +1,38 @@
+# The live site: the API with the web app on one origin, against the
+# "production" deployment (deployments/production.json, keys wdp-*).
+# fly apps create warrant-desk
+# fly postgres create && fly postgres attach <db> -a warrant-desk   (sets DATABASE_URL)
+# fly secrets set -a warrant-desk PUBLIC_ORIGIN=https://warrant-desk.fly.dev KYC_SERVICE_SECRET=… OPERATOR_SECRET=… \
+#   ADMIN_SECRET=… COMPLIANCE_DESK_SECRET=… RELAYER_SECRETS=…,…,… \
+#   SELF_API_KEY=… SELF_FLOW_ID=… SELF_WEBHOOK_SECRET=… SMTP_URL=… MAIL_FROM=…
+# fly deploy -c deploy/api/fly.toml .
+app = "warrant-desk"
+primary_region = "lhr"
+
+[build]
+  dockerfile = "Dockerfile"
+  [build.args]
+    WD_DEPLOYMENT = "production"
+
+[env]
+  WD_NETWORK = "production"
+  PORT = "8080"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # The archive indexer, account deployment and email retries run in-process.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/api/health"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "30s"
+
+[[vm]]
+  memory = "1gb"
+  cpus = 1

@@ -1,0 +1,40 @@
+# One app per custodian, each run by that custodian on its own Fly account:
+# fly launch --no-deploy --copy-config -c deploy/node/fly.toml   (then set `app` and SEAT)
+# fly volumes create node_data --size 1 -a <app>
+# fly secrets set -a <app> NODE_SECRET=S… STATE_KEY=<64 hex> PEERS='{"2":"https://…","3":"https://…"}'
+# fly deploy -c deploy/node/fly.toml .
+# Back up STATE_KEY offline: with the volume it is the key share.
+app = "warrant-desk-node-1"
+primary_region = "lhr"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  SEAT = "1"
+  WD_NETWORK = "production"
+  PORT = "8090"
+  DATA_DIR = "/data"
+
+[mounts]
+  source = "node_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8090
+  force_https = true
+  # The node must keep running: it takes part in key generation and disclosures on its own schedule.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/health"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "30s"
+
+[[vm]]
+  memory = "512mb"
+  cpus = 1
