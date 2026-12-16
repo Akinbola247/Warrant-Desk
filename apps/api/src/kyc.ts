@@ -18,7 +18,7 @@ import { invoke } from '@warrant-desk/chain';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
 import { NotConfigured } from './mailer.js';
-import { Self, type VerificationCompleted, documentCountry } from './self.js';
+import { Self, type VerificationCompleted, documentCountry, subjectKeys } from './self.js';
 
 export type Subject = { userId: string } | { orgId: string };
 
@@ -105,7 +105,9 @@ export class Kyc {
     if (v.status === 'approved') throw new KycError(409, 'you are already verified');
     if (v.status === 'rejected') throw new KycError(409, 'this account cannot be verified; contact the operator');
     const s = await self.createSession({
-      externalUuid: externalUserId,
+      // The hosted page builds its QR from this and requires a UUID. A
+      // prefixed id leaves the page on "Loading verification…" forever.
+      externalUuid: userId,
       successUrl: `${this.cfg.origin}/verify?result=done`,
       failureUrl: `${this.cfg.origin}/verify?result=failed`,
     });
@@ -120,7 +122,7 @@ export class Kyc {
   async handleWebhook(e: VerificationCompleted): Promise<void> {
     const self = this.requireSelf();
     if (e.flow_id !== self.cfg.flowId || e.environment !== self.environment) return;
-    const v = (await this.db.query('select * from verifications where external_user_id = $1 and user_id is not null', [e.external_uuid])).rows[0];
+    const v = (await this.db.query('select * from verifications where external_user_id = any($1) and user_id is not null', [subjectKeys(e.external_uuid)])).rows[0];
     if (!v) return; // not one of ours
     if (v.status === 'approved' || v.status === 'rejected') return;
     const review = JSON.stringify({ verification_id: e.verification_id, status: e.status, reason: e.reason, verified_at: e.verified_at, environment: e.environment });

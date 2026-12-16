@@ -7,6 +7,7 @@
  */
 import type { ChainEvent } from '@warrant-desk/chain';
 import type { Db } from './db.js';
+import { subjectKeys } from './self.js';
 import type { Mailer } from './mailer.js';
 
 const KIND_LABEL: Record<number, string> = {
@@ -64,8 +65,8 @@ export class Notifier {
     const v = (
       await this.db.query(
         `select v.status, v.reason, v.user_id, u.email from verifications v
-         join users u on u.id = v.user_id where v.external_user_id = $1 and v.user_id is not null`,
-        [externalUserId],
+         join users u on u.id = v.user_id where v.external_user_id = any($1) and v.user_id is not null`,
+        [subjectKeys(externalUserId)],
       )
     ).rows[0];
     if (!v) return;

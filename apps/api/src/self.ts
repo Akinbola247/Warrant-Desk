@@ -64,6 +64,18 @@ export class SelfApiError extends Error {
 
 export class WebhookSignatureError extends Error {}
 
+/** A UUID, the only user id Self's hosted page will put in its QR code. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * Ids a Self `externalUuid` may be stored under. The hosted page copies it
+ * into the QR as `userId` and rejects anything that is not a UUID, so a
+ * session sends the person's id. Rows opened before that are `user-<id>`.
+ */
+export function subjectKeys(externalUuid: string): string[] {
+  return UUID.test(externalUuid) ? [externalUuid, `user-${externalUuid}`] : [externalUuid];
+}
+
 const TOLERANCE_S = 300;
 
 export class Self {

@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadConfig } from './config.js';
 import { connect, migrate } from './db.js';
 import { Kyc, KycError } from './kyc.js';
-import { Self, SelfApiError, type VerificationCompleted, WebhookSignatureError, documentCountry, signWebhook } from './self.js';
+import { Self, SelfApiError, type VerificationCompleted, WebhookSignatureError, documentCountry, signWebhook, subjectKeys } from './self.js';
 
 const url = process.env.TEST_DATABASE_URL ?? 'postgres://wd@127.0.0.1:54329/warrant_desk_test';
 const db = connect(url);
@@ -87,6 +87,12 @@ describe('Self client', () => {
     expect(c.verifyWebhook(Buffer.from(other), { ...headers, 'svix-signature': signWebhook(SECRET, 'msg_1', ts, other) }, now)).toBeUndefined();
   });
 
+  it('treats a bare user id and the earlier user- prefix as the same subject', () => {
+    const id = 'af716e9f-fa5c-4fe9-b4ad-0d8e49b43136';
+    expect(subjectKeys(id)).toEqual([id, `user-${id}`]);
+    expect(subjectKeys(`user-${id}`)).toEqual([`user-${id}`]);
+  });
+
   it('records the issuing country, else nationality, as ISO alpha-2', () => {
     expect(documentCountry({ issuingState: 'NGA', nationality: 'GBR' })).toBe('NG');
     expect(documentCountry({ issuingState: 'D<<' })).toBe('DE');
@@ -112,14 +118,14 @@ describe('people, through Self', () => {
 
     const { url } = await kyc.start(user);
     expect(url).toMatch(/^https:\/\/verify\.self\.xyz\//);
-    expect(api.calls[0].body).toMatchObject({ externalUuid: `user-${user}`, successUrl: 'https://app.example.org/verify?result=done' });
+    expect(api.calls[0].body).toMatchObject({ externalUuid: user, successUrl: 'https://app.example.org/verify?result=done' });
 
     // The session completes; until the webhook lands the person shows as pending.
     for (const s of api.sessions.values()) s.status = 'valid';
     await kyc.refreshOpen();
     expect((await kyc.status({ userId: user })).status).toBe('pending');
 
-    const e = completed(`user-${user}`, { proof_attributes: { minimumAge: 18, ofac: true, issuingState: 'NGA', nationality: 'NGA' } });
+    const e = completed(user, { proof_attributes: { minimumAge: 18, ofac: true, issuingState: 'NGA', nationality: 'NGA' } });
     await kyc.handleWebhook(e);
     expect(await kyc.status({ userId: user })).toMatchObject({ status: 'approved', tier: 'basic', country: 'NG', account, onchain_tx: 'simulated' });
     expect(writes).toHaveLength(1);
