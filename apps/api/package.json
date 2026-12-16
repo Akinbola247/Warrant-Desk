@@ -1,0 +1,38 @@
+{
+  "name": "api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "migrate": "tsx src/migrate.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "bootstrap": "tsx src/bootstrap.ts",
+    "council": "tsx src/council.ts",
+    "check": "tsx src/check.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/cors": "^11.4.3",
+    "@fastify/rate-limit": "^11.3.0",
+    "@simplewebauthn/server": "^14.2.0",
+    "@stellar/stellar-sdk": "^17.5.0",
+    "@warrant-desk/chain": "workspace:*",
+    "@warrant-desk/sdk": "workspace:*",
+    "fastify": "^5.12.8",
+    "i18n-iso-countries": "^7.14.0",
+    "nodemailer": "^10.6.6",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
