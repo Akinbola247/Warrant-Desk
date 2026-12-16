@@ -1,0 +1,280 @@
+/**
+ * The fee-sponsoring relayer. People sign with passkeys and never hold XLM:
+ * the relayer wraps their signed authorization entries in a transaction from
+ * one of its channel accounts and pays the fee. It sponsors fees, never
+ * authority: it refuses any call that would need its own signature as an
+ * authorizer, and it only relays calls to Warrant Desk contracts.
+ *
+ * Two steps, so the passkey signs exactly what will be submitted:
+ *  - `prepare`: simulate the call and return the authorization entries the
+ *    caller must sign, with the ledger to sign them until;
+ *  - `submit`: re-simulate with the signed entries (now enforcing the
+ *    signatures), check the fee, sign as the channel, submit, wait.
+ *
+ * Channels are locked with Postgres advisory locks, so several API
+ * instances can share them without sequence-number collisions.
+ */
+import { createHash } from 'node:crypto';
+import { Keypair, Operation, SorobanDataBuilder, TransactionBuilder, rpc, xdr } from '@stellar/stellar-sdk';
+import type { Deployment } from '@warrant-desk/chain';
+import type { PoolClient } from 'pg';
+import type { Db } from './db.js';
+import { NotConfigured } from './mailer.js';
+
+export interface Call {
+  contract: string;
+  fn: string;
+  /** Arguments as base64 XDR `ScVal`s. */
+  args: string[];
+}
+
+export interface Prepared {
+  /** Authorization entries to sign, base64 XDR. */
+  auth: string[];
+  latestLedger: number;
+  /** Sign the entries to expire at this ledger (about five minutes). */
+  validUntilLedger: number;
+}
+
+export interface Relayed {
+  hash: string;
+  ledger: number;
+  /** Return value, base64 XDR `ScVal`. */
+  returnValue?: string;
+  feeCharged: number;
+}
+
+export class RelayError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Decides whether a user may have a call relayed. */
+export type RelayPolicy = (call: Call, userId: string | null) => Promise<boolean>;
+
+const SIGN_WINDOW_LEDGERS = 60;
+const MAX_FEE_STROOPS = 50_000_000; // 5 XLM: far above any Warrant Desk call
+const DAILY_QUOTA = 500;
+/** Most one upkeep transaction may cost: three months' rent for the largest contract's code is about 130 XLM. */
+const MAX_UPKEEP_FEE_STROOPS = 2_500_000_000; // 250 XLM
+
+const lockId = (channel: string) => createHash('sha256').update(`relay:${channel}`).digest().readBigInt64BE(0);
+
+export class Relayer {
+  private readonly server: rpc.Server;
+
+  constructor(
+    private readonly db: Db,
+    private readonly net: Deployment,
+    private readonly channels: Keypair[],
+    private readonly policy: RelayPolicy,
+  ) {
+    this.server = new rpc.Server(net.rpcUrl);
+  }
+
+  get configured() {
+    return this.channels.length > 0;
+  }
+
+  private op(call: Call, auth: xdr.SorobanAuthorizationEntry[] = []) {
+    return Operation.invokeContractFunction({
+      contract: call.contract,
+      function: call.fn,
+      args: call.args.map((a) => xdr.ScVal.fromXDR(a, 'base64')),
+      auth,
+    });
+  }
+
+  private async check(call: Call, userId: string | null) {
+    if (!this.configured) throw new NotConfigured('the relayer');
+    if (!(await this.policy(call, userId))) throw new RelayError(403, `the relayer does not sponsor ${call.fn} on ${call.contract}`);
+    if (userId) {
+      const n = await this.db.query(
+        `select count(*)::int as n from relayed_transactions where user_id = $1 and created_at > now() - interval '1 day'`,
+        [userId],
+      );
+      if (n.rows[0].n >= DAILY_QUOTA) throw new RelayError(429, 'daily transaction allowance reached');
+    }
+  }
+
+  /** Entries that would make a channel account an authorizer are refused. */
+  private assertNoSourceAuth(entries: xdr.SorobanAuthorizationEntry[]) {
+    for (const e of entries) {
+      if (e.credentials.type === 'sorobanCredentialsSourceAccount') {
+        throw new RelayError(403, 'the call needs the relayer itself to authorize it; refused');
+      }
+    }
+  }
+
+  async prepare(call: Call, userId: string | null): Promise<Prepared> {
+    await this.check(call, userId);
+    const source = await this.server.getAccount(this.channels[0].publicKey());
+    const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: this.net.networkPassphrase })
+      .addOperation(this.op(call))
+      .setTimeout(60)
+      .build();
+    const sim = await this.server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) throw simulationError(sim);
+    const auth = sim.result?.auth ?? [];
+    this.assertNoSourceAuth(auth);
+    return {
+      auth: auth.map((a) => a.toXDR('base64')),
+      latestLedger: sim.latestLedger,
+      validUntilLedger: sim.latestLedger + SIGN_WINDOW_LEDGERS,
+    };
+  }
+
+  async submit(call: Call, signed: string[], userId: string | null): Promise<Relayed> {
+    await this.check(call, userId);
+    const auth = signed.map((a) => xdr.SorobanAuthorizationEntry.fromXDR(a, 'base64'));
+    this.assertNoSourceAuth(auth);
+    return this.withChannel(async (channel) => {
+      const record = (status: string, extra: { hash?: string; fee?: number; error?: string } = {}) =>
+        this.db.query(
+          `insert into relayed_transactions (user_id, channel, contract, fn, tx_hash, status, fee_charged, error)
+           values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+          [userId, channel.publicKey(), call.contract, call.fn, extra.hash ?? null, status, extra.fee ?? null, extra.error ?? null],
+        );
+      try {
+        const source = await this.server.getAccount(channel.publicKey());
+        const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: this.net.networkPassphrase })
+          .addOperation(this.op(call, auth))
+          .setTimeout(60)
+          .build();
+        const sim = await this.server.simulateTransaction(tx);
+        if (rpc.Api.isSimulationError(sim)) throw simulationError(sim);
+        if (rpc.Api.isSimulationRestore(sim)) await this.restore(channel, sim);
+        if (Number(sim.minResourceFee) > MAX_FEE_STROOPS) throw new RelayError(400, `the call costs more than the relayer sponsors (${sim.minResourceFee} stroops)`);
+        const ready = rpc.assembleTransaction(tx, sim).build();
+        ready.sign(channel);
+        const sent = await this.server.sendTransaction(ready);
+        if (sent.status === 'ERROR') throw new RelayError(502, `the network refused the transaction (${sent.errorResult?.result.type ?? 'error'})`);
+        const done = await this.server.pollTransaction(sent.hash, { attempts: 30, sleepStrategy: () => 1000 });
+        if (done.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+          throw new RelayError(502, `transaction ${sent.hash} ${String(done.status).toLowerCase()}`);
+        }
+        const fee = Number(done.resultXdr?.feeCharged ?? 0);
+        await record('success', { hash: sent.hash, fee });
+        return { hash: sent.hash, ledger: done.ledger, returnValue: done.returnValue?.toXDR('base64'), feeCharged: fee };
+      } catch (err) {
+        await record(err instanceof RelayError && err.status < 500 ? 'rejected' : 'failed', { error: (err as Error).message });
+        throw err;
+      }
+    });
+  }
+
+  /**
+   * Keeps ledger entries alive, paid by a channel: `restore` brings archived
+   * entries back; `extend` makes each live for `ledgers` more ledgers. No
+   * signature but the channel's is involved: rent is not authority.
+   */
+  async keepAlive(op: 'restore' | 'extend', keys: xdr.LedgerKey[], ledgers = 0): Promise<Relayed> {
+    if (!this.configured) throw new NotConfigured('the relayer');
+    const fn = op === 'restore' ? 'restore_footprint' : 'extend_footprint_ttl';
+    return this.withChannel(async (channel) => {
+      try {
+        const source = await this.server.getAccount(channel.publicKey());
+        const data = op === 'restore' ? new SorobanDataBuilder().setReadWrite(keys) : new SorobanDataBuilder().setReadOnly(keys);
+        const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: this.net.networkPassphrase })
+          .setSorobanData(data.build())
+          .addOperation(op === 'restore' ? Operation.restoreFootprint({}) : Operation.extendFootprintTtl({ extendTo: ledgers }))
+          .setTimeout(60)
+          .build();
+        const ready = await this.server.prepareTransaction(tx);
+        if (Number(ready.fee) > MAX_UPKEEP_FEE_STROOPS) {
+          throw new RelayError(400, `keeping ${keys.length} entries alive would cost ${Number(ready.fee) / 1e7} XLM, over the ${MAX_UPKEEP_FEE_STROOPS / 1e7} XLM limit`);
+        }
+        ready.sign(channel);
+        const sent = await this.server.sendTransaction(ready);
+        if (sent.status === 'ERROR') throw new RelayError(502, `the network refused the transaction (${sent.errorResult?.result.type ?? 'error'})`);
+        const done = await this.server.pollTransaction(sent.hash, { attempts: 30, sleepStrategy: () => 1000 });
+        if (done.status !== rpc.Api.GetTransactionStatus.SUCCESS) throw new RelayError(502, `transaction ${sent.hash} ${String(done.status).toLowerCase()}`);
+        const fee = Number(done.resultXdr?.feeCharged ?? 0);
+        await this.record(null, channel, 'ledger', fn, 'success', { hash: sent.hash, fee });
+        return { hash: sent.hash, ledger: done.ledger, feeCharged: fee };
+      } catch (err) {
+        await this.record(null, channel, 'ledger', fn, err instanceof RelayError && err.status < 500 ? 'rejected' : 'failed', { error: (err as Error).message });
+        throw err;
+      }
+    });
+  }
+
+  private record(userId: string | null, channel: Keypair, contract: string, fn: string, status: string, extra: { hash?: string; fee?: number; error?: string } = {}) {
+    return this.db.query(
+      `insert into relayed_transactions (user_id, channel, contract, fn, tx_hash, status, fee_charged, error)
+       values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [userId, channel.publicKey(), contract, fn, extra.hash ?? null, status, extra.fee ?? null, extra.error ?? null],
+    );
+  }
+
+  /** Restores archived entries the call needs, paid by the channel. */
+  private async restore(channel: Keypair, sim: rpc.Api.SimulateTransactionRestoreResponse) {
+    const source = await this.server.getAccount(channel.publicKey());
+    const tx = new TransactionBuilder(source, { fee: sim.restorePreamble.minResourceFee, networkPassphrase: this.net.networkPassphrase })
+      .setSorobanData(sim.restorePreamble.transactionData.build())
+      .addOperation(Operation.restoreFootprint({}))
+      .setTimeout(60)
+      .build();
+    tx.sign(channel);
+    const sent = await this.server.sendTransaction(tx);
+    await this.server.pollTransaction(sent.hash, { attempts: 30, sleepStrategy: () => 1000 });
+  }
+
+  /** Runs `fn` holding a channel no other instance is using. */
+  private async withChannel<T>(fn: (channel: Keypair) => Promise<T>): Promise<T> {
+    const client: PoolClient = await this.db.connect();
+    try {
+      for (let attempt = 0; attempt < 120; attempt++) {
+        const order = [...this.channels].sort(() => Math.random() - 0.5);
+        for (const channel of order) {
+          const id = lockId(channel.publicKey());
+          const got = await client.query('select pg_try_advisory_lock($1) as ok', [id.toString()]);
+          if (got.rows[0].ok) {
+            try {
+              return await fn(channel);
+            } finally {
+              await client.query('select pg_advisory_unlock($1)', [id.toString()]);
+            }
+          }
+        }
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      throw new RelayError(503, 'all relayer channels are busy; try again');
+    } finally {
+      client.release();
+    }
+  }
+}
+
+function simulationError(sim: rpc.Api.SimulateTransactionErrorResponse): RelayError {
+  const code = /Error\(Contract, #(\d+)\)/.exec(sim.error)?.[1];
+  return new RelayError(400, `the call would fail${code ? ` (contract error ${code})` : ''}: ${sim.error.split('\n')[0]}`);
+}
+
+/** Warrant Desk's relay policy: its own contracts, and accounts its users control. */
+export function warrantDeskPolicy(db: Db, net: Deployment): RelayPolicy {
+  const allowed: Record<string, string[]> = {
+    [net.contracts.token]: ['register', 'deposit', 'merge', 'withdraw', 'confidential_transfer'],
+    [net.contracts.registry]: [
+      'file_warrant', 'withdraw_warrant', 'vote_warrant', 'reveal_subject',
+      'propose', 'vote', 'accept_seat', 'accept_nomination', 'execute', 'cancel',
+    ],
+    [net.contracts.accountFactory]: ['create'],
+  };
+  return async (call, userId) => {
+    if (allowed[call.contract]?.includes(call.fn)) return true;
+    if (!userId) return false;
+    // Managing one's own account (adding a device, renaming a rule), or an organization's.
+    const r = await db.query(
+      `select 1 from accounts a
+       where a.address = $1 and a.status = 'deployed'
+         and (a.user_id = $2 or a.org_id in (select org_id from memberships where user_id = $2 and role in ('owner', 'admin')))`,
+      [call.contract, userId],
+    );
+    return Boolean(r.rowCount);
+  };
+}
