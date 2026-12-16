@@ -1,0 +1,13 @@
+**/node_modules
+**/dist
+.git
+.pgdata
+.council
+contracts/target
+target
+tools
+**/*.log
+**/.env
+**/.env.*
+!**/.env.example
+apps/node/data
