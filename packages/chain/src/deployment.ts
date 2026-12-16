@@ -1,0 +1,48 @@
+import testnet from '../../../deployments/testnet.json' with { type: 'json' };
+import production from '../../../deployments/production.json' with { type: 'json' };
+import type { Network } from './contracts.js';
+
+export interface Deployment extends Network {
+  network: string;
+  auditorId: number;
+  /** First ledger of the deployment: where the archive starts. */
+  startLedger: number;
+  contracts: {
+    usdc: string;
+    verifier: string;
+    policy: string;
+    /**
+     * The policy address the registry was constructed with, when the token
+     * has since been pointed at a newer policy. Verification is written to
+     * both so a warrant can still read the account's country.
+     */
+    legacyPolicy?: string;
+    registry: string;
+    token: string;
+    /** WebAuthn (passkey) verifier shared by every account. */
+    webauthnVerifier: string;
+    accountFactory: string;
+  };
+  /** Wasm hash of the passkey account the factory deploys. */
+  accountWasm: string;
+  roles: {
+    admin: string;
+    kycService: string;
+    complianceDesk: string;
+    operator: string;
+    /** Fee-paying relayer channel accounts. */
+    relayers: string[];
+  };
+}
+
+/**
+ * testnet: the development deployment (keys wd-*).
+ * production: the live site's deployment (keys wdp-*), on the same Stellar network.
+ */
+export const deployments: Record<string, Deployment> = { testnet, production };
+
+export function deployment(name = process.env.WD_NETWORK ?? 'testnet'): Deployment {
+  const d = deployments[name];
+  if (!d) throw new Error(`unknown network ${name}`);
+  return d;
+}
