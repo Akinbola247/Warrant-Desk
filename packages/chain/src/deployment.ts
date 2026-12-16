@@ -19,7 +19,11 @@ export interface Deployment extends Network {
     legacyPolicy?: string;
     registry: string;
     token: string;
-    /** WebAuthn (passkey) verifier shared by every account. */
+    /**
+     * WebAuthn verifier the factory bakes into accounts it creates.
+     * Accounts created by an earlier factory keep that factory's verifier;
+     * signing must use the verifier stored on the account.
+     */
     webauthnVerifier: string;
     accountFactory: string;
   };

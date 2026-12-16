@@ -15,9 +15,70 @@
 import { p256 } from '@noble/curves/nist.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { Address, StrKey, authorizeEntry, hash, xdr } from '@stellar/stellar-sdk';
+import { ChainError, read, type Network } from './contracts.js';
 
 /** The owner rule every account is created with. */
 export const OWNER_RULE = 0;
+
+/**
+ * The verifier address stored with this passkey on the account.
+ *
+ * An account is created with one verifier, and that address is part of the
+ * signer. A later deployment has a new verifier contract, so signing with the
+ * deployment's current verifier names a signer the account does not have, and
+ * the host reports that as `Auth, InvalidAction`.
+ */
+export function verifierForKey(rules: { signers?: unknown[] }[], keyData: Uint8Array): string {
+  for (const rule of rules) {
+    for (const signer of rule.signers ?? []) {
+      const found = externalSigner(signer);
+      if (found && sameBytes(found.key, keyData)) return found.verifier;
+    }
+  }
+  throw new Error('this passkey is not a signer on this account');
+}
+
+/** Reads the account's rules and returns the verifier stored with `keyData`. */
+export async function signerVerifier(net: Network, account: string, keyData: Uint8Array): Promise<string> {
+  const count = Number(await read<number | bigint>(net, account, 'get_context_rules_count'));
+  const rules: { signers?: unknown[] }[] = [];
+  // Rule ids are not reused, so a removed rule leaves a gap. Walk until every
+  // rule the account still has has been seen.
+  for (let id = 0, seen = 0; seen < count && id < count + 32; id++) {
+    try {
+      rules.push(await read(net, account, 'get_context_rule', { context_rule_id: id }));
+      seen++;
+    } catch (err) {
+      if (err instanceof ChainError && err.code === 3000) continue;
+      throw err;
+    }
+  }
+  return verifierForKey(rules, keyData);
+}
+
+function externalSigner(signer: unknown): { verifier: string; key: Uint8Array } | null {
+  if (Array.isArray(signer) && signer[0] === 'External' && typeof signer[1] === 'string') {
+    const key = asBytes(signer[2]);
+    return key ? { verifier: signer[1], key } : null;
+  }
+  if (!signer || typeof signer !== 'object' || !('tag' in signer)) return null;
+  const tagged = signer as { tag?: unknown; values?: unknown[] };
+  if (tagged.tag !== 'External' || typeof tagged.values?.[0] !== 'string') return null;
+  const key = asBytes(tagged.values[1]);
+  return key ? { verifier: tagged.values[0], key } : null;
+}
+
+function asBytes(v: unknown): Uint8Array | null {
+  if (v instanceof Uint8Array) return v;
+  if (Array.isArray(v) && v.every((n) => typeof n === 'number')) return Uint8Array.from(v);
+  return null;
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 const sym = (s: string) => xdr.ScVal.scvSymbol(s);
 const bytes = (b: Uint8Array) => xdr.ScVal.scvBytes(Buffer.from(b));

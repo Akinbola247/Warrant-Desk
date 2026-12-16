@@ -303,12 +303,29 @@ export interface Relayed {
  * paid by the operator's relayer: under the owner rule for the account's
  * creator, under their own rules for an officer given access. One passkey
  * prompt per authorization entry.
+ *
+ * The verifier is the one stored with this passkey on the account, not the
+ * deployment's current verifier. Those differ for an account created before
+ * the contracts were redeployed, and the account rejects the other one.
  */
-export async function relay(account: Pick<AccountRow, 'address' | 'key_data' | 'rules'>, call: ContractCall, verifier = chain.contracts.webauthnVerifier): Promise<Relayed> {
+const signerVerifiers = new Map<string, Promise<string>>();
+
+function verifierFor(account: Pick<AccountRow, 'address' | 'key_data'>, keyData: Uint8Array): Promise<string> {
+  const cacheKey = `${account.address}:${account.key_data}`;
+  const cached = signerVerifiers.get(cacheKey);
+  if (cached) return cached;
+  const pending = import('@warrant-desk/chain').then(({ signerVerifier }) => signerVerifier(chain, account.address, keyData));
+  pending.catch(() => signerVerifiers.delete(cacheKey));
+  signerVerifiers.set(cacheKey, pending);
+  return pending;
+}
+
+export async function relay(account: Pick<AccountRow, 'address' | 'key_data' | 'rules'>, call: ContractCall): Promise<Relayed> {
   const body = { contract: call.contract, fn: call.fn, args: call.args.map((a) => a.toXDR('base64')) };
   const prep = await api<{ auth: string[]; validUntilLedger: number }>('/relay/prepare', body);
   const keyData = fromB64(account.key_data);
   const credentialId = keyData.slice(65);
+  const verifier = prep.auth.length ? await verifierFor(account, keyData) : '';
   const signer = { account: account.address, verifier, keyData };
   const getAssertion = async (challenge: Uint8Array): Promise<Assertion> => {
     const r = (await assert(credentialId, challenge)).response as AuthenticatorAssertionResponse;
