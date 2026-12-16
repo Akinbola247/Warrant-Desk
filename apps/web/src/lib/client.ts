@@ -1,0 +1,335 @@
+/**
+ * The browser side of Warrant Desk: talks to the API (same origin, under
+ * `/api`), runs WebAuthn, and signs on-chain calls with the person's passkey.
+ *
+ * One passkey does three jobs:
+ *  - signs in to the API (WebAuthn assertion over a server challenge);
+ *  - controls the person's smart account (assertion over a Soroban auth digest);
+ *  - yields the root secret of their confidential-token keys (PRF), which
+ *    never leaves the device.
+ */
+import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
+import type { Assertion } from '@warrant-desk/chain';
+import type { xdr } from '@stellar/stellar-sdk';
+// Only the deployment's addresses here: the SDK and the signing code load when
+// something is first signed, keeping them out of every page's first load.
+import { deployment } from '@warrant-desk/chain/deployment';
+
+const BASE = '/api';
+/** Which deployment this build talks to, fixed at build time (VITE_WD_DEPLOYMENT). */
+export const chain = deployment((import.meta.env.VITE_WD_DEPLOYMENT as string | undefined) ?? 'testnet');
+const NETWORK_PASSPHRASE = chain.networkPassphrase;
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly code?: number,
+  ) {
+    super(message);
+  }
+}
+
+export async function api<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    credentials: 'include',
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, data.error ?? res.statusText, data.code);
+  return data as T;
+}
+
+// ------------------------------------------------------------ sessions
+
+export type OrgKind = 'business' | 'authority' | 'custodian' | 'operator';
+
+export interface Membership {
+  id: string;
+  kind: OrgKind;
+  legal_name: string;
+  country: string;
+  authority_kind: string | null;
+  status: string;
+  role: 'owner' | 'admin' | 'officer' | 'member';
+}
+
+export interface AccountRow {
+  address: string;
+  label: string;
+  org_id: string | null;
+  status: 'pending' | 'deployed' | 'failed';
+  deploy_tx: string | null;
+  /** Classic G deposit address for public USDC (Circle, employers). Null until provisioned. */
+  deposit_g?: string | null;
+  /** Key data of the passkey this person signs with: the creator's, or their own when given access. */
+  key_data: string;
+  credential_id: string;
+  /** For an officer given access: the account's rule for each contract they may call. */
+  rules?: Record<string, number> | null;
+  /** For an officer given access to a balance: the account's spending key, sealed to their passkey. */
+  sealed_key?: { epk: string; nonce: string; ciphertext: string } | null;
+  /** The passkey that created the account and holds its owner rule. */
+  creator_credential_id?: string;
+}
+
+export interface BusinessDetails {
+  registrationNumber: string;
+  registry: string;
+  address: string;
+  website?: string;
+}
+
+export interface Verification {
+  status: 'not_started' | 'pending' | 'on_hold' | 'approved' | 'retry' | 'rejected';
+  tier?: 'basic' | 'full';
+  country?: string;
+  /** Why it did not succeed, in words the person can act on. */
+  reason?: string | null;
+  onchain_tx?: string;
+  onchain_at?: string;
+  /** For a business: the registration under review or approved. */
+  business?: BusinessDetails | null;
+}
+
+export interface Me {
+  user: { id: string; email: string; name: string; created_at: string };
+  organizations: Membership[];
+  accounts: AccountRow[];
+  passkeys: { credential_id: string; label: string | null; device_type: string; backed_up: boolean; created_at: string; last_used_at: string | null; can_receive: boolean }[];
+  verification: Verification;
+  chain: { network: string; verifier: string; factory: string };
+}
+
+export const sendEmailCode = (email: string) => api<{ sent: boolean }>('/auth/email-code', { email });
+
+/** Creates the person with a new passkey; their account is deployed behind the scenes. */
+// The passkey this browser last used, so the next sign-in can name it and go
+// straight to the fingerprint or face prompt instead of a list of passkeys.
+// Only its public id and the person's name are kept: neither is a secret.
+const REMEMBERED = 'wd_passkey';
+
+export interface RememberedPasskey {
+  id: string;
+  name: string;
+  /** How the browser reaches it; 'internal' means on this device. */
+  transports?: string[];
+}
+
+export function rememberedPasskey(): RememberedPasskey | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(REMEMBERED) ?? 'null');
+    if (!v || typeof v.id !== 'string' || typeof v.name !== 'string') return null;
+    return { id: v.id, name: v.name, transports: Array.isArray(v.transports) ? v.transports.filter((t: unknown) => typeof t === 'string') : undefined };
+  } catch {
+    return null;
+  }
+}
+
+function remember(p: RememberedPasskey) {
+  try {
+    localStorage.setItem(REMEMBERED, JSON.stringify(p));
+  } catch {
+    // Storage may be off (private mode); sign-in then shows the browser's list.
+  }
+}
+
+export function forgetPasskey() {
+  clearRoot();
+  try {
+    localStorage.removeItem(REMEMBERED);
+  } catch {
+    // nothing to forget
+  }
+}
+
+export async function signUp(input: { name: string; email: string; code: string } | { name: string; invitation: string }) {
+  const { challengeId, options } = await api<{ challengeId: string; options: never }>('/auth/register/options', input);
+  const response = await startRegistration({ optionsJSON: options, overrideCreateOptions: withPrf });
+  keepPrf(response.id, response.clientExtensionResults);
+  const out = await api<{ userId: string; account: string }>('/auth/register', { challengeId, response: withoutSecret(response) });
+  remember({ id: response.id, name: input.name, transports: response.response.transports });
+  return out;
+}
+
+/**
+ * Signs in with a passkey, always naming which one so the device goes straight
+ * to its fingerprint or face prompt: the one given by `email`, else the one
+ * remembered from this browser. With neither, the browser lists its passkeys.
+ */
+export async function signIn(by: { email?: string } = {}) {
+  const hint = by.email ? null : rememberedPasskey();
+  const { challengeId, options } = await api<{ challengeId: string; options: never }>(
+    '/auth/login/options',
+    by.email ? { email: by.email } : hint ? { credentialId: hint.id, transports: hint.transports } : {},
+  );
+  const response = await startAuthentication({ optionsJSON: options, overrideGetOptions: withPrf });
+  keepPrf(response.id, response.clientExtensionResults);
+  try {
+    const out = await api<{ userId: string; name: string; transports: string[] }>('/auth/login', { challengeId, response: withoutSecret(response) });
+    remember({ id: response.id, name: out.name, transports: out.transports });
+    return out;
+  } catch (err) {
+    // The server no longer knows this passkey: stop asking for it.
+    if (err instanceof ApiError && err.status === 401 && hint?.id === response.id) forgetPasskey();
+    throw err;
+  }
+}
+
+export const signOut = () => {
+  clearRoot();
+  return api('/auth/logout', {});
+};
+export const me = () => api<Me>('/me');
+
+// ------------------------------------------------------------ passkey operations
+
+const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const PRF_SALT = new TextEncoder().encode('warrant-desk/root-secret/v1');
+const ROOT_STORE = 'wd_root';
+
+function b64url(bytes: Uint8Array): string {
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** Same ceremony as sign-in or sign-up, also deriving the wallet keys. */
+function withPrf<T extends { publicKey?: { extensions?: object } }>(options: T): T {
+  const pk = options.publicKey;
+  if (pk) pk.extensions = { ...pk.extensions, prf: { eval: { first: PRF_SALT } } };
+  return options;
+}
+
+let memoryRoot: { id: string; root: Uint8Array } | null = null;
+
+function persistRoot(id: string, root: Uint8Array) {
+  memoryRoot = { id, root };
+  try {
+    sessionStorage.setItem(ROOT_STORE, JSON.stringify({ id, root: btoa(String.fromCharCode(...root)) }));
+  } catch {
+    // Private mode: the keys last until this page is closed.
+  }
+}
+
+function keepPrf(id: string, results: { prf?: { results?: { first?: unknown } } } | undefined) {
+  const first = results?.prf?.results?.first;
+  const bytes = first instanceof ArrayBuffer
+    ? new Uint8Array(first)
+    : ArrayBuffer.isView(first)
+      ? new Uint8Array(first.buffer, first.byteOffset, first.byteLength)
+      : null;
+  if (bytes?.byteLength === 32) persistRoot(id, bytes);
+}
+
+/** The root secret stays in this tab. The server only needs the signature. */
+function withoutSecret<T extends { clientExtensionResults: { prf?: unknown } }>(response: T): T {
+  const { prf: _drop, ...rest } = response.clientExtensionResults;
+  return { ...response, clientExtensionResults: rest };
+}
+
+/** The sign-in passkey already derived this. Null until that ceremony, or after sign-out. */
+export function cachedRoot(credentialId?: string): Uint8Array | null {
+  if (memoryRoot && (!credentialId || memoryRoot.id === credentialId)) return memoryRoot.root;
+  try {
+    const v = JSON.parse(sessionStorage.getItem(ROOT_STORE) ?? 'null') as { id?: string; root?: string } | null;
+    if (!v || typeof v.id !== 'string' || typeof v.root !== 'string') return null;
+    if (credentialId && v.id !== credentialId) return memoryRoot?.root ?? null;
+    const root = fromB64(v.root);
+    memoryRoot = { id: v.id, root };
+    return root;
+  } catch {
+    return null;
+  }
+}
+
+export function clearRoot() {
+  memoryRoot = null;
+  try {
+    sessionStorage.removeItem(ROOT_STORE);
+  } catch {
+    // nothing stored
+  }
+}
+
+/** A WebAuthn assertion over `challenge` from one credential, with user verification. */
+async function assert(credentialId: Uint8Array, challenge: Uint8Array, prf = false) {
+  const cred = (await navigator.credentials.get({
+    publicKey: {
+      challenge: new Uint8Array(challenge),
+      allowCredentials: [{ type: 'public-key', id: new Uint8Array(credentialId) }],
+      userVerification: 'required',
+      timeout: 120_000,
+      ...(prf ? { extensions: { prf: { eval: { first: PRF_SALT } } } as AuthenticationExtensionsClientInputs } : {}),
+    },
+  })) as PublicKeyCredential | null;
+  if (!cred) throw new Error('the passkey prompt was dismissed');
+  return cred;
+}
+
+/**
+ * The 32-byte root secret of the confidential-token keys, from the passkey's
+ * PRF. Throws on authenticators without PRF: those cannot hold a balance.
+ */
+export async function rootSecret(credentialId: Uint8Array): Promise<Uint8Array> {
+  const id = b64url(credentialId);
+  const known = cachedRoot();
+  if (known) return known;
+  const cred = await assert(credentialId, crypto.getRandomValues(new Uint8Array(32)), true);
+  const out = (cred.getClientExtensionResults() as { prf?: { results?: { first?: ArrayBuffer } } }).prf?.results?.first;
+  if (!out) throw new Error('this passkey cannot derive keys (no PRF support); use a passkey from a recent phone, laptop or security key');
+  const root = new Uint8Array(out);
+  persistRoot(id, root);
+  return root;
+}
+
+export interface ContractCall {
+  contract: string;
+  fn: string;
+  args: xdr.ScVal[];
+}
+
+export interface Relayed {
+  hash: string;
+  ledger: number;
+  returnValue?: string;
+  feeCharged: number;
+}
+
+/**
+ * Runs a contract call from `account`, signed with this person's passkey and
+ * paid by the operator's relayer: under the owner rule for the account's
+ * creator, under their own rules for an officer given access. One passkey
+ * prompt per authorization entry.
+ */
+export async function relay(account: Pick<AccountRow, 'address' | 'key_data' | 'rules'>, call: ContractCall, verifier = chain.contracts.webauthnVerifier): Promise<Relayed> {
+  const body = { contract: call.contract, fn: call.fn, args: call.args.map((a) => a.toXDR('base64')) };
+  const prep = await api<{ auth: string[]; validUntilLedger: number }>('/relay/prepare', body);
+  const keyData = fromB64(account.key_data);
+  const credentialId = keyData.slice(65);
+  const signer = { account: account.address, verifier, keyData };
+  const getAssertion = async (challenge: Uint8Array): Promise<Assertion> => {
+    const r = (await assert(credentialId, challenge)).response as AuthenticatorAssertionResponse;
+    return {
+      authenticatorData: new Uint8Array(r.authenticatorData),
+      clientDataJSON: new Uint8Array(r.clientDataJSON),
+      signature: new Uint8Array(r.signature),
+    };
+  };
+  const [{ xdr: X }, { signWithPasskey, scopedRules }] = await Promise.all([import('@stellar/stellar-sdk'), import('@warrant-desk/chain')]);
+  const ruleFor = account.rules ? scopedRules(account.rules) : undefined;
+  const auth: string[] = [];
+  for (const entry of prep.auth) {
+    const e = X.SorobanAuthorizationEntry.fromXDR(entry, 'base64');
+    // Entries for other addresses (none today) are passed through untouched.
+    const signed = await signWithPasskey(e, signer, getAssertion, prep.validUntilLedger, NETWORK_PASSPHRASE, ruleFor).catch((err) => {
+      // A call outside an officer's rules is theirs to know about; anything else is another address's entry.
+      if (err instanceof Error && /does not cover/.test(err.message)) throw err;
+      return e;
+    });
+    auth.push(signed.toXDR('base64'));
+  }
+  return api<Relayed>('/relay/submit', { ...body, auth });
+}
