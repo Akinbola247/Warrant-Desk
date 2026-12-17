@@ -16,7 +16,7 @@ It is built on the OpenZeppelin confidential token (`stellar-confidential` v0.8.
 | **A confidential wallet** | People and businesses hold and pay USDC. The balance and the amount of a payment are encrypted on-chain. Public USDC sent to the account moves into that confidential balance. |
 | **Try it** | On testnet, a signed-in account can take 10 USDC from the faucet once a day. It is not real money. Open the wallet afterward and it becomes confidential. |
 | **A name that locks** | A person can correct their name, and an owner or admin can correct an organization's legal name, until verification is finished. After that the name stays fixed. |
-| **Identity and business checks** | A person proves they are 18 or over and not sanctioned with Self, from the chip in a passport or ID card. A business is checked by the compliance desk. An unverified account can add and withdraw 500 USDC each way a month. |
+| **Identity and business checks** | A person proves they are 18 or over and not sanctioned with Self, from the chip in a passport or ID card. A business is checked by the compliance desk. An unverified account can add and withdraw 500 USDC each way a month; a verified one has no monthly limit. |
 | **Warrants, not a back door** | An accredited authority files a warrant for one account and one period. Two of three custodians must approve it. The disclosed amounts are sealed to that authority. The holder is told. |
 | **A public record** | Filings, votes, disclosures, refusals, rule changes and the deny list are on Stellar. Anyone can read them without an account. |
 
@@ -116,7 +116,7 @@ An OpenZeppelin `ConfidentialToken` over Circle's testnet USDC (SEP-41), with Wa
 - **Fails closed.** Without a policy contract, every entry point reverts.
 - **Designated auditor.** `register` accepts only auditor id 1, whose key is the council's group key. Until the council has formed, no account can register.
 - **Eligibility.** Every account named in an operation must pass `wd-policy`.
-- **Tier limits** on public amounts: deposits count against the credited account's monthly limit, and withdrawals against the debited account's. An account that has not been verified is on the open tier, 500 USDC each way a month. Transfer amounts are hidden and cannot be limited.
+- **Tier limits** on public amounts: deposits count against the credited account's monthly limit, and withdrawals against the debited account's. An account that has not been verified is on the open tier, 500 USDC each way a month. Verified people and businesses have no monthly limit. Transfer amounts are hidden and cannot be limited.
 - **No spender delegation and no clawback** in this deployment.
 
 Operations: `register`, `deposit`, `merge`, `withdraw`, `confidential_transfer`. Each proof-carrying operation is checked by `wd-verifier`.
@@ -130,7 +130,7 @@ UltraHonk verification keys for the register, withdraw and transfer circuits, fi
 - `set_verified(account, kind, tier, country)` is called by the KYC service after an approved review.
 - `revoke` is called by the KYC service. The former record is kept, so jurisdiction checks still work for past periods.
 - `deny` and `undeny` are called by the compliance desk. The reason is public.
-- `set_limits` sets monthly limits per tier: basic is 1,000 USDC, full is unlimited. An account that has never been verified is limited to 500 USDC each way a month.
+- `set_limits` sets monthly limits per tier: basic is 1,000 USDC, full is unlimited. Verified people and businesses are both recorded at full; basic is kept in the contract but no longer used. An account that has never been verified is limited to 500 USDC each way a month.
 - `is_authorized` is what the token calls on every operation. A denied or revoked account is refused. Any other account may transact within its tier limit.
 
 Only the party kind, tier and country are stored. The country is public on purpose: the registry uses it so that only an account's own country's authorities can file about it.
@@ -196,14 +196,14 @@ Built with Fastify 5 on Postgres.
 | Area | What it does |
 |---|---|
 | **Sign-up and sessions** | Email one-time codes, then a WebAuthn passkey (PRF extension requested). Sessions are an HTTP-only cookie whose token is stored hashed. Invitations onboard staff of authorities, custodians and the operator. An invitation is emailed when SMTP is set up, and its link is always shown to the inviter. The link works only for the invited email |
-| **Identity verification** | People: a Self session (Pre-KYC flow: 18 or over, OFAC screening, issuing country revealed; nothing else). Only the Svix-signed `verification.completed` webhook approves, because only it carries Self's nullifier, which is unique so one document verifies one account. Sessions are also polled so the person sees progress. Businesses: an owner or admin who is verified submits the registration, and the operator's compliance desk approves or returns it with a note. Approval calls `set_verified(account, kind, tier, country)` once the account is live; people are basic tier in their document's issuing country, businesses full tier in their country of registration |
+| **Identity verification** | People: a Self session (Pre-KYC flow: 18 or over, OFAC screening, issuing country revealed; nothing else). Only the Svix-signed `verification.completed` webhook approves, because only it carries Self's nullifier, which is unique so one document verifies one account. Sessions are also polled so the person sees progress. Businesses: an owner or admin who is verified submits the registration, and the operator's compliance desk approves or returns it with a note. Approval calls `set_verified(account, kind, tier, country)` once the account is live; both are full tier (no monthly limit), people in their document's issuing country, businesses in their country of registration |
 | **Accounts** | Records a person's account when their first passkey is registered and deploys it through the relayer. When a deployed account has an approved verification, writes it to the policy contract. Organization accounts are created on request by an owner or admin |
 | **Relayer** | `POST /relay/prepare` simulates a call and returns the authorization entries to sign. `POST /relay/submit` re-simulates with the signed entries (enforcing them), checks the fee, signs as a channel account, submits and waits |
 | **Officers' access** | The officer who creates an organization's account can let other owners, admins and officers sign for it. Their browser adds context rules to the account, scoped to the contracts the organization uses (the token and USDC for a business, the registry otherwise), each holding only the other officer's passkey. For a business, it also seals the account's spending key to that officer's passkey sealing key, which is X25519 derived from the passkey's PRF. The API records the access only after checking the rules on-chain, and forgets it only once no rule holds the officer's passkey. Officers given access cannot call the account itself, so they cannot add, remove or change signers |
 | **Ledger upkeep** | Every six hours, checks the time to live of each contract instance, each contract's code, the passkey account code and every deployed account. It restores anything archived and extends anything due to expire within 30 days, out to 90 days, paid by the relayer's channels. The operator console shows the entries nearest to expiring. Measured on testnet: 90 days for the whole deployment costs about 470 XLM, almost all of it rent on contract code |
 | **Archive** | Pages every Warrant Desk contract's events from RPC into Postgres, along with the proof payload each token operation carried. Events are kept forever, beyond RPC retention |
 | **Notices** | In-app and email for signup codes, invitations, deposits and withdrawals (public amount), confidential payments (no amount), warrants filed, approved, rejected, disclosed and unsealed, custodian review, a seat going live, the network activating, proposals, and identity and business verification results |
-| **Public endpoints** | `/public/log`, `/public/warrants/:id` and `/public/council` for the transparency log. `/archive/...` serves raw events for wallet recovery and auditors |
+| **Public endpoints** | `/public/log`, `/public/warrants/:id` and `/public/council` for the transparency log. `/public/key-shares` lists every version of the custodians' public key shares. `/archive/...` serves raw events for wallet recovery and auditors |
 | **Operator console** | Create organizations, send invitations, read the audit log |
 
 **What the relayer will pay for.** It pays fees but never acts as an authorizer:
@@ -268,7 +268,7 @@ React, Vite and TanStack Query, against the API only. There is no local or sampl
   1. asks two nodes for their disclosure;
   2. opens the sealed boxes;
   3. checks them against the on-chain attestations;
-  4. verifies each DLEQ proof against the seat's on-chain key share;
+  4. verifies each DLEQ proof against the key share the seat had posted when it answered (`/public/key-shares`), after checking that those shares still make the council's key;
   5. combines the partials;
   6. opens every transfer and withdrawal against its commitment, then exports a CSV statement.
 
@@ -295,7 +295,7 @@ React, Vite and TanStack Query, against the API only. There is no local or sampl
 
 1. They enter their email, their name and a 6-digit code, then create a passkey. The name can be corrected until Self approves the identity; after that it cannot be changed.
 2. The API derives the account address from the passkey with the factory formula and records it as `pending`. The relayer calls `factory.create(0, key)`, and the account is live a few seconds later.
-3. They verify with Self: the app reads their passport or ID card chip and proves they are 18 or over and not on a sanctions list, revealing only the issuing country. On the signed result, the API calls `wd-policy.set_verified(account, person, basic, country)`.
+3. They verify with Self: the app reads their passport or ID card chip and proves they are 18 or over and not on a sanctions list, revealing only the issuing country. On the signed result, the API calls `wd-policy.set_verified(account, person, full, country)`.
 4. In the browser, a passkey PRF evaluation gives a 32-byte root secret. From it, `sk = HKDF(root, "spending-key/v2/<token>/<account>")` and `vk = Poseidon2(VK, sk, addr(token))`. The account registers `Y = sk·H` and `PVK = vk·H` with a register proof. The token records the council's key as its auditor.
 
 The spending key is bound to the account as well as the token, so one person's personal and organization accounts register unrelated keys and cannot be linked on-chain.
