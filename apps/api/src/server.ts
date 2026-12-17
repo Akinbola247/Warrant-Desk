@@ -2,7 +2,7 @@ import type { IncomingMessage } from 'node:http';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
-import { ChainError, read } from '@warrant-desk/chain';
+import { ChainError, read, unanswered } from '@warrant-desk/chain';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
 import { accessOf, checkRules, keyDataOf, rulesHolding } from './access.js';
@@ -79,13 +79,16 @@ export async function buildServer(s: Services) {
   });
 
   app.setErrorHandler((err, req, reply) => {
-    if (err instanceof ZodError) return reply.status(400).send({ error: 'invalid request', issues: err.issues });
+    if (err instanceof ZodError) return reply.status(400).send({ error: 'something in this form is missing or not valid', issues: err.issues });
     if (err instanceof OperatorError || err instanceof KycError) return reply.status(err.status).send({ error: err.message });
     if (err instanceof SelfApiError) {
       req.log.error(err);
-      return reply.status(502).send({ error: 'the identity provider refused the request; try again shortly' });
+      return reply.status(502).send({ error: 'Self did not accept the request; try again in a few minutes' });
     }
-    if (err instanceof RelayError) return reply.status(err.status).send({ error: err.message });
+    if (err instanceof RelayError) {
+      if (err.cause) req.log.warn(err.cause);
+      return reply.status(err.status).send({ error: err.message, code: err.code });
+    }
     if (err instanceof FaucetError) return reply.status(err.status).send({ error: err.message });
     if (err instanceof HttpError || err instanceof AuthError) {
       return reply.status(err instanceof HttpError ? err.status : err.status).send({ error: err.message });
@@ -93,14 +96,37 @@ export async function buildServer(s: Services) {
     if (err instanceof NotConfigured) return reply.status(503).send({ error: err.message });
     if (err instanceof ChainError) {
       req.log.error(err);
-      return reply.status(502).send({ error: err.message, code: err.code });
+      return reply.status(502).send({ error: 'Stellar refused this. Nothing was changed', code: err.code });
     }
-    if ((err as { statusCode?: number }).statusCode === 429) return reply.status(429).send({ error: 'too many requests' });
+    if (unanswered(err)) {
+      req.log.error(err);
+      return reply.status(503).send({ error: 'Stellar could not be reached just now; try again in a minute' });
+    }
+    if ((err as { statusCode?: number }).statusCode === 429) return reply.status(429).send({ error: 'too many requests in a short time; wait a minute and try again' });
     req.log.error(err);
-    return reply.status(500).send({ error: 'internal error' });
+    return reply.status(500).send({ error: 'something went wrong on our side; try again in a minute' });
   });
 
   // ------------------------------------------------------------ helpers
+
+  /**
+   * Waits until the archive holds a transaction that has just landed, so the
+   * page that asked for it does not reload into the state before it. The
+   * transaction is final either way: this gives up after a few seconds.
+   */
+  const recorded = async (tx: string) => {
+    for (let i = 0; i < 30; i++) {
+      const r = (
+        await db.query(
+          `select exists (select 1 from events where tx_hash = $1) as held,
+                  coalesce((select updated_at > now() - interval '30 seconds' from sync_state where stream = 'contracts'), false) as live`,
+          [tx],
+        )
+      ).rows[0];
+      if (r.held || !r.live) return;
+      await new Promise((done) => setTimeout(done, 400));
+    }
+  };
 
   const setSession = async (req: FastifyRequest, reply: FastifyReply, userId: string) => {
     const { token, expires } = await auth.createSession(userId, { ip: req.ip, userAgent: req.headers['user-agent'] });
@@ -121,7 +147,7 @@ export async function buildServer(s: Services) {
 
   const requireRole = async (userId: string, orgId: string, roles: string[]) => {
     const r = await db.query('select role from memberships where user_id = $1 and org_id = $2', [userId, orgId]);
-    if (!r.rows[0] || !roles.includes(r.rows[0].role)) throw new HttpError(403, 'not allowed for this organization');
+    if (!r.rows[0] || !roles.includes(r.rows[0].role)) throw new HttpError(403, 'your role in this organization does not allow this');
   };
 
   /** A person's name is fixed once Self has approved their identity. */
@@ -153,7 +179,7 @@ export async function buildServer(s: Services) {
        where m.user_id = $1 and o.kind = 'operator' and m.role in ('owner', 'admin')`,
       [userId],
     );
-    if (!r.rowCount) throw new HttpError(403, 'operator staff only');
+    if (!r.rowCount) throw new HttpError(403, 'only Warrant Desk staff can do this');
   };
 
   const audit = (actor: string | null, action: string, target: string | null, detail: object = {}) =>
@@ -432,7 +458,7 @@ export async function buildServer(s: Services) {
       })
       .parse(req.body);
     const a = await accessOf(db, cfg, id);
-    if (!a.account || a.account.status !== 'deployed') throw new HttpError(409, 'the organization has no account on-chain yet');
+    if (!a.account || a.account.status !== 'deployed') throw new HttpError(409, 'the organization has not created its account yet');
     if (a.account.creatorId !== userId) throw new HttpError(403, 'only the officer who created the account can give access to it');
     const member = a.members.find((m) => m.userId === body.userId);
     if (!member || !['owner', 'admin', 'officer'].includes(member.role)) throw new HttpError(400, 'access can be given to owners, admins and officers of the organization');
@@ -508,7 +534,10 @@ export async function buildServer(s: Services) {
     const userId = await requireUser(req);
     const body = call.extend({ auth: z.array(scval).max(8) }).parse(req.body);
     const { auth: signed, ...c } = body;
-    return relayer.submit(c, signed, userId);
+    const r = await relayer.submit(c, signed, userId);
+    // Payments are read from the chain itself; everything else from the archive.
+    if (c.contract === cfg.chain.contracts.registry) await recorded(r.hash);
+    return r;
   });
 
   // ------------------------------------------------------------ testnet USDC faucet
@@ -571,6 +600,7 @@ export async function buildServer(s: Services) {
   app.get('/public/proposals', async () => ({ proposals: await view.proposals() }));
   app.get('/public/refusals', async () => ({ refusals: await view.refusals() }));
   app.get('/public/deny-list', async () => ({ accounts: await view.denyList() }));
+  app.get('/public/key-shares', async () => ({ shares: await view.keyShares() }));
   app.get('/public/rules', async () => view.rules());
 
   app.get('/public/warrants/:id', async (req) => {
@@ -825,7 +855,7 @@ export async function buildServer(s: Services) {
     const nodes = cfg.chain.nodes ?? [];
     const prepared = nodes.find((n) => n.address === body.address && n.url.replace(/\/$/, '') === url);
     if (!prepared) throw new HttpError(400, 'that is not one of the prepared nodes');
-    if (org.node_address && org.node_address !== body.address) throw new HttpError(409, 'this organization has already activated its node');
+    if (org.node_address && org.node_address !== body.address) throw new HttpError(409, 'this organization has already switched on its node');
     if (!org.node_address) {
       const custodians = await db.query(`select id, node_address from organizations where kind = 'custodian' order by created_at, id`);
       const waiting = custodians.rows.filter((r) => !r.node_address).map((r) => r.id as string);
@@ -834,7 +864,7 @@ export async function buildServer(s: Services) {
       if (offered?.address !== body.address) throw new HttpError(409, 'this node is prepared for another custodian');
     }
     const clash = await db.query('select id from organizations where node_address = $1 and id <> $2', [body.address, id]);
-    if (clash.rows[0]) throw new HttpError(409, 'another custodian has already activated that node');
+    if (clash.rows[0]) throw new HttpError(409, 'another custodian has already switched on that node');
     await db.query('update organizations set node_address = $2, node_url = $3 where id = $1', [id, body.address, url]);
     await audit(userId, 'custodian.node_registered', id, body);
     return { ok: true };
@@ -847,6 +877,7 @@ export async function buildServer(s: Services) {
     await requireOperator(userId);
     const body = z.object({ seat: z.number().int().min(1).max(3), orgId: z.string().uuid(), independent: z.boolean() }).parse(req.body);
     const r = await opChain.seat(body.seat, body.orgId, body.independent);
+    await recorded(r.tx);
     await audit(userId, 'custodian.seated', body.orgId, { ...body, ...r });
     return r;
   });
@@ -861,7 +892,7 @@ export async function buildServer(s: Services) {
     z.object({
       type: z.literal('setProfile'),
       name: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/),
-      rules: z.record(z.enum(['tax_authority', 'financial_regulator', 'court', 'law_enforcement']), rule),
+      rules: z.partialRecord(z.enum(['tax_authority', 'financial_regulator', 'court', 'law_enforcement']), rule),
     }),
     z.object({ type: z.literal('assignCountry'), country, profile: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/) }),
     z.object({ type: z.literal('replaceCustodian'), seat: z.number().int().min(1).max(3), orgId: z.string().uuid(), independent: z.boolean() }),
@@ -873,6 +904,7 @@ export async function buildServer(s: Services) {
     await requireOperator(userId);
     const body = proposal.parse(req.body) as ProposalInput;
     const r = await opChain.propose(body);
+    await recorded(r.tx);
     await audit(userId, 'proposal.created', String(r.id), { ...body, tx: r.tx });
     return r;
   });
@@ -882,6 +914,7 @@ export async function buildServer(s: Services) {
     await requireOperator(userId);
     const p = z.object({ id: z.coerce.number().int().positive(), op: z.enum(['execute', 'cancel']) }).parse(req.params);
     const r = p.op === 'execute' ? await opChain.execute(p.id) : await opChain.cancel(p.id);
+    await recorded(r.tx);
     await audit(userId, `proposal.${p.op}d`, String(p.id), r);
     return r;
   });
@@ -891,6 +924,7 @@ export async function buildServer(s: Services) {
     await requireOperator(userId);
     const body = z.object({ account: z.string().regex(/^[GC][A-Z2-7]{55}$/), reason: z.string().trim().min(3).max(200) }).parse(req.body);
     const r = await opChain.suspend(body.account, body.reason);
+    await recorded(r.tx);
     await audit(userId, 'requester.suspended', body.account, { ...body, ...r });
     return r;
   });
@@ -902,6 +936,7 @@ export async function buildServer(s: Services) {
       .object({ account: z.string().regex(/^[GC][A-Z2-7]{55}$/), reason: z.string().trim().min(3).max(200), remove: z.boolean().default(false) })
       .parse(req.body);
     const r = await opChain.deny(body.account, body.reason, body.remove);
+    await recorded(r.tx);
     await audit(userId, body.remove ? 'account.undenied' : 'account.denied', body.account, { reason: body.reason, ...r });
     return r;
   });

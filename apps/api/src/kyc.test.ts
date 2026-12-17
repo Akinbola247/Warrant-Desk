@@ -127,15 +127,33 @@ describe('people, through Self', () => {
 
     const e = completed(user, { proof_attributes: { minimumAge: 18, ofac: true, issuingState: 'NGA', nationality: 'NGA' } });
     await kyc.handleWebhook(e);
-    expect(await kyc.status({ userId: user })).toMatchObject({ status: 'approved', tier: 'basic', country: 'NG', account, onchain_tx: 'simulated' });
+    expect(await kyc.status({ userId: user })).toMatchObject({ status: 'approved', tier: 'full', country: 'NG', account, onchain_tx: 'simulated' });
     expect(writes).toHaveLength(1);
-    expect(writes[0].args).toMatchObject({ account, kind: 0, tier: 0, country: 'NG' });
+    expect(writes[0].args).toMatchObject({ account, kind: 0, tier: 1, country: 'NG' });
 
     // Redelivery changes nothing; a verified person cannot start again.
     await kyc.handleWebhook(e);
     expect(writes).toHaveLength(1);
     await expect(kyc.start(user)).rejects.toMatchObject({ status: 409 } satisfies Partial<KycError>);
   }, 120_000);
+
+  it('moves people verified at the basic tier to the full tier, and retries one whose write failed', async () => {
+    const { user, account } = await person('basic@example.org');
+    await db.query(
+      `insert into verifications (user_id, external_user_id, provider, status, tier, country, account, onchain_at) values ($1, $2, 'self', 'approved', 'basic', 'GH', $3, now())`,
+      [user, `user-${user}`, account],
+    );
+    const down = new Kyc(db, cfg, { writePolicy: async () => { throw new Error('network down'); } });
+    expect(await down.raiseBasic()).toEqual({ raised: 0, failed: 1 });
+    expect((await down.status({ userId: user })).tier).toBe('basic');
+
+    const writes: Record<string, unknown>[] = [];
+    const kyc = new Kyc(db, cfg, { writePolicy: async (_m, args) => (writes.push(args), 'tx-up') });
+    expect(await kyc.raiseBasic()).toEqual({ raised: 1, failed: 0 });
+    expect(writes).toEqual([expect.objectContaining({ account, kind: 0, tier: 1, country: 'GH' })]);
+    expect(await kyc.status({ userId: user })).toMatchObject({ tier: 'full', onchain_tx: 'tx-up' });
+    expect(await kyc.raiseBasic()).toEqual({ raised: 0, failed: 0 });
+  });
 
   it('lets one document verify one account', async () => {
     const a = await person('first@example.org');
@@ -147,7 +165,7 @@ describe('people, through Self', () => {
     await kyc.handleWebhook(completed(`user-${a.user}`, { nullifier }));
     await kyc.handleWebhook(completed(`user-${b.user}`, { nullifier }));
     expect((await kyc.status({ userId: a.user })).status).toBe('approved');
-    expect(await kyc.status({ userId: b.user })).toMatchObject({ status: 'rejected', reason: expect.stringMatching(/already verified another/) });
+    expect(await kyc.status({ userId: b.user })).toMatchObject({ status: 'rejected', reason: expect.stringMatching(/already been used to verify another/) });
   });
 
   it('asks for another try on a failed check, and ignores other flows and environments', async () => {

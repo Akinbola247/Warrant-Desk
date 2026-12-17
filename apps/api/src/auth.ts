@@ -26,6 +26,8 @@ import { type Db, inTx } from './db.js';
 import type { Mailer } from './mailer.js';
 
 export const SESSION_COOKIE = 'wd_session';
+/** COSE id of ECDSA over P-256 with SHA-256. */
+const ES256 = -7;
 const CHALLENGE_TTL_MS = 5 * 60_000;
 const CODE_TTL_MS = 10 * 60_000;
 const MAX_CODE_ATTEMPTS = 5;
@@ -114,6 +116,8 @@ export class Auth {
       userDisplayName: input.name,
       userID: userId,
       attestationType: 'none',
+      // Smart accounts check P-256 signatures only, so ask for nothing else.
+      supportedAlgorithmIDs: [ES256],
       authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
       extensions: { prf: {} } as AuthenticationExtensionsClientInputs,
     });
@@ -133,6 +137,7 @@ export class Auth {
       expectedOrigin: this.cfg.origin,
       expectedRPID: this.cfg.rpId,
       requireUserVerification: true,
+      supportedAlgorithmIDs: [ES256],
     });
     if (!v.verified) throw new AuthError('passkey could not be verified');
     const { credential, credentialDeviceType, credentialBackedUp } = v.registrationInfo;

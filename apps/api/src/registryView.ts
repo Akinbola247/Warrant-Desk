@@ -303,6 +303,22 @@ export class RegistryView {
     return [...out.values()];
   }
 
+  /**
+   * Every public key share, by the key version it belongs to. A custodian's
+   * answer to a warrant is proven against the share it held at the time, so
+   * answers given before a refresh are checked against the older shares.
+   */
+  async keyShares(): Promise<{ epoch: number; seat: number; share: string }[]> {
+    const out = new Map<string, { epoch: number; seat: number; share: string }>();
+    for (const e of await this.rows(['key_share_posted'])) {
+      const seat = Number(e.fields.seat);
+      // Shares posted while the council forms carry 0 and come into force as version 1.
+      const epoch = Number(e.fields.epoch) || 1;
+      out.set(`${epoch}:${seat}`, { epoch, seat, share: String(e.fields.share) });
+    }
+    return [...out.values()];
+  }
+
   async rules() {
     const profiles = new Map<string, unknown>();
     const countries = new Map<string, string>();

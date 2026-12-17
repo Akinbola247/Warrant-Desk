@@ -5,7 +5,8 @@
  * passport or biometric ID card that they are 18 or over and not on an OFAC
  * list, revealing only the document's issuing country and nationality. The
  * signed webhook approves; Self's nullifier lets one person verify one account.
- * People are recorded at the basic tier.
+ * People are recorded at the full tier: once verified, there is no monthly
+ * limit on what they add or withdraw.
  *
  * Businesses are verified by the operator's compliance desk from their
  * registration details, submitted by an owner or admin who has verified
@@ -45,11 +46,11 @@ const TierValue = { basic: 0, full: 1 } as const;
 export type PolicyWriter = (method: 'set_verified' | 'revoke', args: Record<string, unknown>) => Promise<string>;
 
 const REASONS = {
-  invalid: 'Your document did not meet the requirements: holders must be 18 or over and not on a sanctions list.',
+  invalid: 'This document cannot be used. You must be 18 or over and not on a sanctions list.',
   error: 'Self could not complete the check. Please try again.',
-  expired: 'The verification session expired before it was completed. Please start again.',
-  duplicate: 'This identity document has already verified another Warrant Desk account. Each person may verify one account.',
-  noCountry: 'Self did not report which country issued your document, so your jurisdiction cannot be recorded. The operator has been notified.',
+  expired: 'The check ran out of time before it was finished. Please start again.',
+  duplicate: 'This document has already been used to verify another Warrant Desk account. Each person can verify one account.',
+  noCountry: 'Self could not tell us which country issued your document. Warrant Desk staff will look at it.',
 };
 
 export class Kyc {
@@ -103,7 +104,7 @@ export class Kyc {
       )
     ).rows[0];
     if (v.status === 'approved') throw new KycError(409, 'you are already verified');
-    if (v.status === 'rejected') throw new KycError(409, 'this account cannot be verified; contact the operator');
+    if (v.status === 'rejected') throw new KycError(409, 'this account cannot be verified; contact Warrant Desk support');
     const s = await self.createSession({
       // The hosted page builds its QR from this and requires a UUID. A
       // prefixed id leaves the page on "Loading verification…" forever.
@@ -146,7 +147,7 @@ export class Kyc {
       return;
     }
     try {
-      await this.set(v.id, { status: 'approved', tier: 'basic', country, nullifier: e.nullifier, reason: null, review });
+      await this.set(v.id, { status: 'approved', tier: 'full', country, nullifier: e.nullifier, reason: null, review });
     } catch (err) {
       // The same document completing two sessions at once: the index decides.
       if ((err as { code?: string }).code === '23505') {
@@ -265,6 +266,28 @@ export class Kyc {
           [v.user_id],
         );
     return r.rows[0]?.address;
+  }
+
+  /**
+   * Moves people who were verified at the basic tier, which has a monthly
+   * limit, to the full tier, which has none. A failed write leaves the person
+   * at basic, so the next pass tries again.
+   */
+  async raiseBasic(): Promise<{ raised: number; failed: number }> {
+    const rows = (await this.db.query(`select id from verifications where status = 'approved' and tier = 'basic' and user_id is not null`)).rows;
+    let raised = 0;
+    let failed = 0;
+    for (const { id } of rows) {
+      await this.set(id, { tier: 'full' });
+      try {
+        await this.syncOnChain(id);
+        raised += 1;
+      } catch {
+        await this.set(id, { tier: 'basic' });
+        failed += 1;
+      }
+    }
+    return { raised, failed };
   }
 
   /**

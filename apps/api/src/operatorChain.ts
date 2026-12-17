@@ -69,14 +69,14 @@ export class OperatorChain {
     ).rows[0];
     if (!o) throw new OperatorError(404, 'no such organization');
     if (o.kind !== kind) throw new OperatorError(400, `that organization is not a ${kind}`);
-    if (!o.address) throw new OperatorError(409, 'the organization has no live account yet: an officer must sign in and create it');
+    if (!o.address) throw new OperatorError(409, 'this organization has not created its account yet');
     return o as { id: string; legal_name: string; country: string; authority_kind: string; node_address: string | null; address: string };
   }
 
   /** Seats a custodian while the council is forming. */
   async seat(seat: number, orgId: string, independent: boolean) {
     const o = await this.orgAccount(orgId, 'custodian');
-    if (!o.node_address) throw new OperatorError(409, 'the custodian has not activated its node yet');
+    if (!o.node_address) throw new OperatorError(409, 'this custodian has not switched on its node yet');
     const r = await this.registry('admin', 'seat_custodian', {
       seat, account: o.address, node: o.node_address, name: o.legal_name, independent,
     });
@@ -99,14 +99,14 @@ export class OperatorChain {
       }
       case 'setProfile': {
         const rules = new Map(Object.entries(p.rules).map(([k, r]) => [kindIndex(k), r]));
-        if (!rules.size) throw new OperatorError(400, 'a profile needs at least one kind of authority');
+        if (!rules.size) throw new OperatorError(400, 'at least one kind of authority must be able to file');
         return { tag: 'SetProfile', values: [p.name, rules] };
       }
       case 'assignCountry':
         return { tag: 'AssignCountry', values: [p.country, p.profile] };
       case 'replaceCustodian': {
         const o = await this.orgAccount(p.orgId, 'custodian');
-        if (!o.node_address) throw new OperatorError(409, 'the nominee has not activated its node yet');
+        if (!o.node_address) throw new OperatorError(409, 'this custodian has not switched on its node yet');
         return {
           tag: 'ReplaceCustodian',
           values: [{ seat: p.seat, account: o.address, node: o.node_address, name: o.legal_name, independent: p.independent }],

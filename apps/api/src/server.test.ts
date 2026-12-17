@@ -55,12 +55,17 @@ const put = (path: string, payload: object, cookie = '') =>
   app.inject({ method: 'PUT', url: path, payload, headers: cookie ? { cookie } : {} });
 const get = (path: string, cookie = '') => app.inject({ method: 'GET', url: path, headers: cookie ? { cookie } : {} });
 
+let people = 0;
 async function signUp(email: string, name: string) {
   const device = new SoftAuthenticator('app.warrantdesk.test', ORIGIN);
-  expect((await post('/auth/email-code', { email })).statusCode).toBe(200);
+  // Each person signs up from their own address: codes are limited per address.
+  const from = `10.0.0.${++people}`;
+  expect((await app.inject({ method: 'POST', url: '/auth/email-code', payload: { email }, remoteAddress: from })).statusCode).toBe(200);
   const code = /\b(\d{6})\b/.exec(sent.at(-1)!.text)![1];
-  const opts = (await post('/auth/register/options', { email, name, code })).json();
+  const opts = (await app.inject({ method: 'POST', url: '/auth/register/options', payload: { email, name, code }, remoteAddress: from })).json();
   expect(opts.options.extensions).toMatchObject({ prf: {} });
+  // Anything else could sign in but never control an account.
+  expect(opts.options.pubKeyCredParams.map((c: { alg: number }) => c.alg)).toEqual([-7]);
   const res = await post('/auth/register', { challengeId: opts.challengeId, response: device.create(opts.options) });
   expect(res.statusCode).toBe(200);
   return { device, cookie: cookieOf(res), userId: res.json().userId as string };
@@ -212,6 +217,9 @@ describe('operator onboarding', () => {
 
     // Not operator staff: refused.
     expect((await get('/operator/organizations', cookieOf(officer))).statusCode).toBe(403);
+    // Rules may leave a kind of authority out: it then cannot file. (503: this server holds no signing key.)
+    const rules = { court: { max_window_days: 365, max_embargo_days: 0, expiry_days: 30 } };
+    expect((await post('/operator/proposals', { type: 'setProfile', name: 'eu_strict', rules }, cookie)).statusCode).toBe(503);
     expect((await get('/operator/audit', cookie)).json().entries.map((e: { action: string }) => e.action)).toContain('invitation.created');
   });
 });
@@ -265,7 +273,7 @@ describe('holder notices', () => {
     const notes = (await get('/me/notifications', cookie)).json().notifications;
     expect(notes.map((n: { kind: string }) => n.kind).sort()).toEqual(['warrant_approved', 'warrant_filed']);
     expect(notes.find((n: { kind: string }) => n.kind === 'warrant_filed').body).toContain('a tax authority');
-    expect(notes.find((n: { kind: string }) => n.kind === 'warrant_filed').body).toContain('2025-12-01 to 2026-12-01');
+    expect(notes.find((n: { kind: string }) => n.kind === 'warrant_filed').body).toContain('1 Dec 2025 to 30 Nov 2026');
     expect(sent.length - before).toBe(2);
     // Delivered once, even if the archive replays the events.
     await new Notifier(db, mailer, reg, cfg.chain.contracts.token, ORIGIN).onEvents([filed, approved]);
@@ -353,4 +361,28 @@ describe('public views', () => {
     expect(c.delays.custodianChange).toBe(7 * 86_400);
     expect([0, 2 * 86_400]).toContain(c.delays.accreditation);
   }, 60_000);
+});
+
+describe('repeated decisions', () => {
+  it('tells a business every time it is sent back, and a person after every identity check, once each', async () => {
+    const userId = (await db.query(`insert into users (email, name, email_verified_at) values ('again@example.org','Again', now()) returning id`)).rows[0].id as string;
+    const orgId = (await db.query(`insert into organizations (kind, legal_name, country, status) values ('business','Again Ltd','GB','active') returning id`)).rows[0].id as string;
+    await db.query('insert into memberships (user_id, org_id, role) values ($1,$2,$3)', [userId, orgId, 'owner']);
+    const n = new Notifier(db, mailer, cfg.chain.contracts.registry, cfg.chain.contracts.token, ORIGIN);
+    await n.businessDecision(orgId, false, 'Wrong address', new Date(1));
+    await n.businessDecision(orgId, false, 'Wrong number', new Date(2));
+    const result = (id: string) => db.query(
+      `insert into verifications (user_id, external_user_id, provider, status, review) values ($1, $2, 'self', 'retry', $3)
+       on conflict (external_user_id) do update set review = excluded.review`,
+      [userId, `user-${userId}`, JSON.stringify({ verification_id: id })],
+    );
+    await result('v1');
+    await n.identityResult(userId);
+    await n.identityResult(userId); // Self redelivers
+    await result('v2');
+    await n.identityResult(userId);
+    const kinds = (await db.query('select kind, body from notifications where user_id = $1 order by created_at', [userId])).rows;
+    expect(kinds.map((k) => k.kind).sort()).toEqual(['business_returned', 'business_returned', 'identity_retry', 'identity_retry']);
+    expect(kinds.some((k) => k.body.includes('Wrong number'))).toBe(true);
+  });
 });

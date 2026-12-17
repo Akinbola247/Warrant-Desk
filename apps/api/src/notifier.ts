@@ -17,7 +17,9 @@ const KIND_LABEL: Record<number, string> = {
   3: 'a law-enforcement agency',
 };
 
-const day = (unix: unknown) => new Date(Number(unix) * 1000).toISOString().slice(0, 10);
+const day = (unix: unknown) => new Date(Number(unix) * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+/** A warrant's period in words. Its end is exclusive: the last day covered is the one before. */
+const period = (from: unknown, to: unknown) => `${day(from)} to ${day(Number(to) - 1)}`;
 const ADDRESS = /^[GC][A-Z2-7]{55}$/;
 
 /** 7-decimal USDC, trailing zeros trimmed. */
@@ -64,7 +66,8 @@ export class Notifier {
   async identityResult(externalUserId: string): Promise<void> {
     const v = (
       await this.db.query(
-        `select v.status, v.reason, v.user_id, u.email from verifications v
+        `select v.status, v.reason, v.user_id, u.email,
+                coalesce(v.review->>'verification_id', v.session_id, '') as attempt from verifications v
          join users u on u.id = v.user_id where v.external_user_id = any($1) and v.user_id is not null`,
         [subjectKeys(externalUserId)],
       )
@@ -72,10 +75,10 @@ export class Notifier {
     if (!v) return;
     const link = `${this.appOrigin}/verify`;
     const copy: Record<string, [string, string] | undefined> = {
-      approved: ['Your identity was verified', `Warrant Desk accepted your identity check.\n\nDetails: ${link}`],
+      approved: ['Your identity was verified', `You are verified, so your personal account has no monthly limit.\n\nDetails: ${link}`],
       retry: ['Your identity check needs another try', `${v.reason ?? 'The check could not be completed.'}\n\nDetails: ${link}`],
       rejected: ['Your identity check was not accepted', `${v.reason ?? 'This document cannot be used.'}\n\nDetails: ${link}`],
-      on_hold: ['Your identity check needs a review', `${v.reason ?? 'A country could not be read from the document.'}\n\nDetails: ${link}`],
+      on_hold: ['Your identity check needs a review', `${v.reason ?? 'We could not read the country from your document.'}\n\nDetails: ${link}`],
     };
     const msg = copy[v.status as string];
     if (!msg) return;
@@ -84,26 +87,28 @@ export class Notifier {
       kind: `identity_${v.status}`,
       title: msg[0],
       body: msg[1],
-      dedupe: `identity:${externalUserId}:${v.status}`,
+      // One notice per check: Self redelivers, and a person may try again.
+      dedupe: `identity:${externalUserId}:${v.status}:${v.attempt}`,
     });
   }
 
   /** After the operator decides a business verification. */
-  async businessDecision(orgId: string, approve: boolean, note?: string): Promise<void> {
+  async businessDecision(orgId: string, approve: boolean, note?: string, at = new Date()): Promise<void> {
     const org = (await this.db.query('select legal_name from organizations where id = $1', [orgId])).rows[0];
     if (!org) return;
     const people = await this.orgAdmins(orgId);
     const link = `${this.appOrigin}/home`;
     const title = approve ? `${org.legal_name} was verified` : `${org.legal_name} needs a correction`;
     const body = approve
-      ? `The operator verified ${org.legal_name}.\n\nDetails: ${link}`
-      : `The operator sent ${org.legal_name} back: ${note ?? 'Please correct the submission.'}\n\nDetails: ${link}`;
+      ? `${org.legal_name} is verified. Payroll is open and there is no monthly limit.\n\nDetails: ${link}`
+      : `Please correct the business details and send them again. Note from Warrant Desk: ${note ?? 'Check that the details match the register.'}\n\nDetails: ${link}`;
     await this.deliver({
       people,
       kind: approve ? 'business_approved' : 'business_returned',
       title,
       body,
-      dedupe: `business:${orgId}:${approve ? 'approved' : 'returned'}`,
+      // A business may be sent back more than once, and each time matters.
+      dedupe: approve ? `business:${orgId}:approved` : `business:${orgId}:returned:${at.getTime()}`,
     });
   }
 
@@ -124,7 +129,7 @@ export class Notifier {
         people: await this.accountPeople(to),
         kind: 'deposit',
         title: `${usdc} was deposited`,
-        body: `${usdc} arrived in your account. Open Warrant Desk to make it spendable.\n\nDetails: ${home}`,
+        body: `${usdc} arrived in your account. Open Warrant Desk and confirm to make it private and ready to spend.\n\nDetails: ${home}`,
         eventId: e.id,
       }];
     }
@@ -135,7 +140,7 @@ export class Notifier {
         people: await this.accountPeople(from),
         kind: 'withdraw',
         title: `You withdrew ${usdc}`,
-        body: `${usdc} left your confidential balance for a public Stellar account.\n\nDetails: ${home}`,
+        body: `${usdc} moved from your private balance to a public Stellar account.\n\nDetails: ${home}`,
         eventId: e.id,
       }];
     }
@@ -147,8 +152,8 @@ export class Notifier {
         out.push({
           people: await this.accountPeople(from),
           kind: 'payment_sent',
-          title: 'You sent a confidential payment',
-          body: `A confidential payment left your account. The amount is not in this email, and it is not on the public ledger.\n\nDetails: ${home}`,
+          title: 'You sent a private payment',
+          body: `A private payment left your account. The amount is not in this email or on the public ledger. Open Warrant Desk to see it.\n\nDetails: ${home}`,
           eventId: e.id,
         });
       }
@@ -156,8 +161,8 @@ export class Notifier {
         out.push({
           people: await this.accountPeople(to),
           kind: 'payment_received',
-          title: 'You received a confidential payment',
-          body: `A confidential payment arrived. Open your wallet to make it spendable and see the amount. The amount is not in this email.\n\nDetails: ${home}`,
+          title: 'You received a private payment',
+          body: `A private payment arrived. The amount is not in this email. Open Warrant Desk to see it and add it to what you can spend.\n\nDetails: ${home}`,
           eventId: e.id,
         });
       }
@@ -177,8 +182,8 @@ export class Notifier {
       return [{
         people: await this.accountPeople(account),
         kind: 'custodian_seated',
-        title: `${name} is seated`,
-        body: `The operator seated ${name} in seat ${seat}. The seat is live. Your node joins key generation once all three seats are filled. There is nothing further to accept.\n\nDetails: ${council}`,
+        title: `${name} has a seat on the council`,
+        body: `${name} now holds seat ${seat}. There is nothing more to accept. Keep your node online: once all three seats are filled, the nodes create the key together.\n\nDetails: ${council}`,
         eventId: e.id,
       }];
     }
@@ -187,7 +192,7 @@ export class Notifier {
         people: await this.kindAdmins('custodian'),
         kind: 'network_activated',
         title: 'The council is active',
-        body: `All three custodians are seated and the auditor key was generated. Warrants can now be decided.\n\nDetails: ${council}`,
+        body: `All three custodians have a seat and hold their part of the key. Warrants can now be decided.\n\nDetails: ${council}`,
         eventId: e.id,
       }];
     }
@@ -197,7 +202,7 @@ export class Notifier {
         people: await this.kindAdmins('custodian'),
         kind: 'proposal_opened',
         title: `Proposal #${id} needs a vote`,
-        body: `A council proposal is open. Two of the three custodians decide it.\n\nDetails: ${council}`,
+        body: `Warrant Desk proposed a change to the council or its rules. It passes when two of the three custodians approve.\n\nDetails: ${council}`,
         eventId: e.id,
       }];
     }
@@ -207,7 +212,7 @@ export class Notifier {
         people: [...await this.kindAdmins('custodian'), ...await this.kindAdmins('operator')],
         kind: 'proposal_executed',
         title: `Proposal #${id} took effect`,
-        body: `Proposal #${id} was executed.\n\nDetails: ${council}`,
+        body: `The change in proposal #${id} has been applied.\n\nDetails: ${council}`,
         eventId: e.id,
       }];
     }
@@ -218,7 +223,7 @@ export class Notifier {
     const id = String(e.topics[0]);
     const f = await this.filed(id);
     const requesterKind = f ? KIND_LABEL[Number(f.data.kind)] ?? 'an authority' : 'an authority';
-    const period = f ? `${day(f.data.from)} to ${day(f.data.to)}` : 'a period';
+    const covering = f ? period(f.data.from, f.data.to) : 'a period';
     const access = `${this.appOrigin}/access`;
     const out: Notice[] = [];
 
@@ -229,8 +234,8 @@ export class Notifier {
         kind: 'warrant_to_review',
         title: `Warrant #${id} needs a decision`,
         body: subject?.[0] === 'Named'
-          ? `Warrant #${id} from ${KIND_LABEL[Number(e.data.kind)] ?? 'an authority'} asks to see transactions from ${day(e.data.from)} to ${day(e.data.to)}. Two custodians decide it.\n\nDetails: ${link}`
-          : `A sealed warrant was filed as #${id}. The account stays hidden until it is unsealed. Two custodians decide it.\n\nDetails: ${link}`,
+          ? `Warrant #${id} from ${KIND_LABEL[Number(e.data.kind)] ?? 'an authority'} asks to see one account’s transactions from ${period(e.data.from, e.data.to)}. It needs approval from two of the three custodians.\n\nDetails: ${link}`
+          : `Warrant #${id} was filed with delayed notice. The account is hidden from the public for now. It needs approval from two of the three custodians.\n\nDetails: ${link}`,
         eventId: e.id,
       });
       if (subject?.[0] === 'Named' && ADDRESS.test(subject[1])) {
@@ -238,7 +243,7 @@ export class Notifier {
           people: await this.accountPeople(subject[1]),
           kind: 'warrant_filed',
           title: 'A warrant was filed about your account',
-          body: `Warrant #${id} from ${KIND_LABEL[Number(e.data.kind)] ?? 'an authority'} asks to see your transactions from ${day(e.data.from)} to ${day(e.data.to)}. Two of the three custodians must approve it before anything is disclosed.\n\nDetails: ${access}`,
+          body: `Warrant #${id} from ${KIND_LABEL[Number(e.data.kind)] ?? 'an authority'} asks to see your transactions from ${period(e.data.from, e.data.to)}. Nothing is shared unless two of the three custodians approve it.\n\nDetails: ${access}`,
           eventId: e.id,
         });
       }
@@ -251,8 +256,8 @@ export class Notifier {
       out.push({
         people: await this.accountPeople(account),
         kind: 'subject_revealed',
-        title: 'A sealed warrant about your account was unsealed',
-        body: `Warrant #${id} from ${requesterKind}, covering ${period}, was filed under seal and has now been unsealed.\n\nDetails: ${access}`,
+        title: 'You can now see a warrant about your account',
+        body: `Warrant #${id} from ${requesterKind}, covering ${covering}, was filed with delayed notice. The delay is over, so you can now read it.\n\nDetails: ${access}`,
         eventId: e.id,
       });
       return out;
@@ -261,25 +266,25 @@ export class Notifier {
     if (e.name === 'warrant_approved' || e.name === 'warrant_rejected' || e.name === 'warrant_disclosed') {
       const account = await this.subjectOf(id);
       const what = {
-        warrant_approved: ['was approved by the custodians', 'The authority may now receive the disclosure for that period only.'],
-        warrant_rejected: ['was rejected by the custodians', 'Nothing will be disclosed.'],
-        warrant_disclosed: ['was carried out', 'Your transactions from that period were disclosed to the authority.'],
+        warrant_approved: ['was approved by the custodians', 'The authority can now see your transactions from that period, and no others.'],
+        warrant_rejected: ['was refused by the custodians', 'Nothing will be shared.'],
+        warrant_disclosed: ['was used', 'The authority has received your transactions from that period.'],
       }[e.name];
       if (account) {
         out.push({
           people: await this.accountPeople(account),
           kind: e.name,
           title: `Warrant #${id} ${what[0]}`,
-          body: `Warrant #${id} from ${requesterKind}, covering ${period}, ${what[0]}. ${what[1]}\n\nDetails: ${access}`,
+          body: `Warrant #${id} from ${requesterKind}, covering ${covering}, ${what[0]}. ${what[1]}\n\nDetails: ${access}`,
           eventId: e.id,
         });
       }
       const requester = f?.data.requester ? String(f.data.requester) : '';
       if (ADDRESS.test(requester)) {
         const authorityWhat = {
-          warrant_approved: `The council approved warrant #${id}. You can now request the disclosure for that period.`,
-          warrant_rejected: `The council rejected warrant #${id}. Nothing will be disclosed.`,
-          warrant_disclosed: `Warrant #${id} was carried out. The disclosure for that period is available.`,
+          warrant_approved: `The custodians approved warrant #${id}. You can now open the records for that period.`,
+          warrant_rejected: `The custodians rejected warrant #${id}. No records will be shared.`,
+          warrant_disclosed: `The records for warrant #${id} are ready to open.`,
         }[e.name];
         out.push({
           people: await this.accountPeople(requester),

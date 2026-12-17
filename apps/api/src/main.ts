@@ -34,6 +34,15 @@ if (relayer.configured) {
   app.log.warn('RELAYER_SECRETS not set: accounts stay pending, nothing is relayed, and contracts are not kept alive');
 }
 if (applied.length) app.log.info({ applied }, 'migrations applied');
+if (cfg.keys.kyc) {
+  // People verified before the basic tier was retired still carry its monthly limit on-chain.
+  const raise = async (): Promise<void> => {
+    const r = await kyc.raiseBasic();
+    if (r.raised || r.failed) app.log.info(r, 'verified people moved to the unlimited tier');
+    if (r.failed) setTimeout(() => void raise().catch(() => undefined), 10 * 60_000);
+  };
+  void raise().catch((err) => app.log.error({ err }, 'moving verified people to the unlimited tier failed'));
+}
 if (kyc.self) {
   // Outcomes arrive by webhook; this keeps open sessions' status current meanwhile.
   setInterval(() => kyc.refreshOpen().catch((err) => app.log.error({ err }, 'verification refresh failed')), 30_000);
