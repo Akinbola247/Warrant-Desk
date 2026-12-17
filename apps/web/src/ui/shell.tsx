@@ -8,6 +8,7 @@ import { useCouncil, useMe, useNotices, useWarrants } from '../lib/queries';
 import { KIND_LABEL, type NavItem, PUBLIC_NAV, type Workspace, homeOf, navFor, useAttention, useWorkspace } from '../lib/workspace';
 import { ago } from '../lib/format';
 import { BrandMark, Icon, Loading, usePopover } from './kit';
+import { ActivatePrompt } from './ActivatePrompt';
 
 const initials = (s: string) => s.split(/\s+/).filter((w) => /^[A-Za-z]/.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '·';
 
@@ -385,6 +386,7 @@ export function AppShell() {
         </main>
       </div>
       {palette && <CommandPalette onClose={() => setPalette(false)} />}
+      <ActivatePrompt />
     </div>
   );
 }

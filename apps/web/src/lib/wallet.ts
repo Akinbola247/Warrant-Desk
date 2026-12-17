@@ -144,6 +144,12 @@ export async function register(account: AccountRow, progress: Progress) {
 
 export const deposit = (account: AccountRow, amount: bigint) => relay(account, calls.deposit(account.address, account.address, amount));
 
+/** Tells the rest of the app that this account can now be paid privately. */
+export const PAYMENTS_OPEN = 'wd-payments-open';
+export function notePaymentsOpen(address: string) {
+  window.dispatchEvent(new CustomEvent<string>(PAYMENTS_OPEN, { detail: address }));
+}
+
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A faucet refusal that means the USDC is already sent or on its way. */

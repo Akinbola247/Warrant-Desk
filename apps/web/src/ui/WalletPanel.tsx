@@ -4,7 +4,7 @@ import { StrKey } from '@stellar/stellar-sdk';
 import { read } from '@warrant-desk/chain';
 import { type AccountRow, type Verification, cachedRoot, chain } from '../lib/client';
 import { useCouncil, useDenyList } from '../lib/queries';
-import { type Wallet, activatePayments, deposit, isUnlocked, loadWallet, merge, onChainAccount, publicUsdc, register, send, walletKeys, withdraw } from '../lib/wallet';
+import { type Wallet, PAYMENTS_OPEN, activatePayments, deposit, isUnlocked, loadWallet, merge, notePaymentsOpen, onChainAccount, publicUsdc, register, send, walletKeys, withdraw } from '../lib/wallet';
 import { ago, dateTime, parseUsdc, usdc } from '../lib/format';
 import { AccountLink, Banner, Copy, Empty, ErrorNote, Field, Icon, Note, Spinner, Tabs, TxLink, useAction, useToast } from './kit';
 
@@ -135,7 +135,16 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
     onChainAccount(account.address)
       .then((row) => { if (!cancel) setChainOpen(forcedOpen.current || Boolean(row)); })
       .catch(() => { if (!cancel && !forcedOpen.current) setChainOpen(null); });
-    return () => { cancel = true; };
+    const onOpen = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== account.address) return;
+      forcedOpen.current = true;
+      setChainOpen(true);
+    };
+    window.addEventListener(PAYMENTS_OPEN, onOpen);
+    return () => {
+      cancel = true;
+      window.removeEventListener(PAYMENTS_OPEN, onOpen);
+    };
   }, [account.address, wallet?.registered, Boolean(wallet?.onChain)]);
 
   useEffect(() => {
@@ -199,6 +208,7 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
       const result = await activatePayments(account, progress);
       forcedOpen.current = true;
       setChainOpen(true);
+      notePaymentsOpen(account.address);
       setSteps([]);
       await refresh();
       say(result.funded > 0n
@@ -213,6 +223,7 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
       if (open) {
         forcedOpen.current = true;
         setChainOpen(true);
+        notePaymentsOpen(account.address);
       }
       if (pubNow > 0n) autoWrapAttempted.current = false;
       if (open) await refresh().catch(() => undefined);
