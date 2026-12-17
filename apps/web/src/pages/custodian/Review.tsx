@@ -1,79 +1,78 @@
-import { Link, useNavigate } from 'react-router-dom';
-import { type Warrant, useWarrants } from '../../lib/queries';
+import { type Warrant, useOrg, useWarrants } from '../../lib/queries';
+import { date, periodOf, plural } from '../../lib/format';
 import { useOrgContext } from '../../lib/useOrg';
 import { useTab } from '../../lib/useTab';
-import { ago, dateTime } from '../../lib/format';
-import { Banner, Empty, Icon, Loading, PageHead, Stat, Tabs, Tag, WarrantTag } from '../../ui/kit';
-import { KIND_LABEL, Period, Subject, Votes } from '../../ui/warrant';
+import { Btn, Empty, Failed, Head, Loading, Note, Row, Rows, Seats, Tabs, Tag, Track, WarrantTag } from '../../ui/kit';
+import { NotFound } from '../../ui/shell';
+import { KIND_LABEL } from '../../ui/warrant';
 import { useSeat } from './common';
 
 export default function Review() {
   const ctx = useOrgContext();
   const warrants = useWarrants();
-  const nav = useNavigate();
+  const detail = useOrg(ctx?.org.id ?? '');
   const { seat, council } = useSeat(ctx);
   const [tab, setTab] = useTab(['mine', 'others', 'decided'] as const, 'mine');
-  if (!ctx) return <Empty icon="lock" title="Not a member">You are not a member of this organization.</Empty>;
-  const all = warrants.data?.warrants ?? [];
-  const voted = (w: Warrant) => (seat ? w.votes.find((v) => v.seat === seat.seat) : undefined);
-  const pending = all.filter((w) => w.status === 'pending');
-  const mine = pending.filter((w) => !voted(w));
-  const others = pending.filter((w) => voted(w));
-  const decided = all.filter((w) => w.status !== 'pending');
-  const list = tab === 'mine' ? mine : tab === 'others' ? others : decided;
-  const base = `/org/${ctx.org.id}/review`;
-  const oldest = mine.length ? mine.reduce((a, b) => (a.filedAt < b.filedAt ? a : b)) : undefined;
+  if (!ctx) return <NotFound />;
+  const base = `/org/${ctx.org.id}`;
+  const head = <Head title="Reviews" sub={`Warrants that need a decision from ${ctx.org.legal_name}.`} />;
+  if (warrants.isPending || council.isPending) return <>{head}<Loading lines={6} /></>;
+  if (!warrants.data || !council.data) return <>{head}<Failed what="The reviews could not be loaded" retry={() => { void warrants.refetch(); void council.refetch(); }} /></>;
 
+  const all = warrants.data.warrants;
+  const forming = council.data.phase === 'forming';
+  if (!seat) {
+    const node = Boolean(detail.data?.organization.node_address);
+    const steps = [Boolean(ctx.account), node, false, false];
+    return (
+      <>
+        {head}
+        <section className="setup">
+          <div className="sec-h"><div><h2>Getting ready to decide warrants</h2><p>{steps.filter(Boolean).length} of 4 done</p></div>{ctx.isAdmin && (!ctx.account ? <Btn sm kind="pri" to={base}>Create the account</Btn> : !node && <Btn sm kind="pri" to={`${base}/node`}>Switch on your node</Btn>)}</div>
+          <Track steps={[
+            { title: 'Create your account', detail: ctx.account ? 'Done' : 'An owner or admin does this', state: ctx.account ? 'done' : 'now' },
+            { title: 'Switch on your node', detail: node ? 'Done' : 'One click, once the account exists', state: node ? 'done' : ctx.account ? 'now' : 'todo' },
+            { title: 'Take a seat', detail: forming ? 'Warrant Desk does this. No action for you' : 'Takes a vote by the current custodians', state: node && ctx.account ? 'now' : 'todo' },
+            { title: 'Get your key share', detail: 'Automatic', state: 'todo' },
+          ]} />
+        </section>
+      </>
+    );
+  }
+  if (forming) {
+    const empty = council.data.seats.filter((s) => !s.custodian).length;
+    return <>{head}<Empty icon="clock" title="Warrants can’t be decided yet" action={<Btn to={`${base}/council`}>See the council</Btn>}>{empty ? `${plural(empty, 'seat is', 'seats are')} still empty. When all three are filled, the nodes create the key together and reviews start.` : 'The three nodes are creating the key together. Reviews start when it is ready.'} We will email you.</Empty></>;
+  }
+
+  const vote = (w: Warrant) => w.votes.find((v) => v.seat === seat.seat);
+  const open = all.filter((w) => w.status === 'pending').sort((a, b) => a.filedAt.localeCompare(b.filedAt));
+  const lists = { mine: open.filter((w) => !vote(w)), others: open.filter(vote), decided: all.filter((w) => w.status !== 'pending') };
+  const list = lists[tab];
   return (
-    <div className="stack-l">
-      <PageHead
-        title="Review queue"
-        sub="Approve only what the legal instrument supports: the right authority, the right account, the right period. Your vote and note are public, signed by your organization’s account."
-        meta={seat ? <Tag tone="mut">Seat {seat.seat}</Tag> : undefined}
-      />
-      {!seat && council.data && <Banner tone="warn" icon="key" title="Your organization does not hold a seat">It can vote once the operator seats it. Seating puts the node online immediately.</Banner>}
-
-      <div className="stats">
-        <Stat label="Needs your decision" value={mine.length} icon="inbox" hint={oldest ? `Oldest filed ${ago(oldest.filedAt)}` : 'Nothing waiting'} />
-        <Stat label="Waiting on other custodians" value={others.length} icon="hourglass" />
-        <Stat label="Approved by the council" value={all.filter((w) => ['approved', 'disclosed', 'expired'].includes(w.status)).length} icon="check" />
-        <Stat label="Rejected by the council" value={all.filter((w) => w.status === 'rejected').length} icon="x" />
-      </div>
-
-      <section className="card">
-        <div style={{ padding: '0 20px' }}>
-          <Tabs tabs={[['mine', 'Needs your decision', mine.length], ['others', 'Waiting on others', others.length], ['decided', 'Decided', decided.length]]} value={tab} onChange={setTab} />
-        </div>
-        {warrants.isLoading ? <Loading /> : !list.length ? (
-          <Empty icon={tab === 'mine' ? 'checkCircle' : 'inbox'} title={tab === 'mine' ? 'Nothing needs your decision' : 'Nothing here'}>
-            {tab === 'mine' ? 'New warrants appear here the moment an authority files them. You are also told by email.' : tab === 'others' ? 'Warrants you have voted on wait here for a second custodian.' : 'Warrants the council has decided, and those withdrawn or expired.'}
-          </Empty>
+    <>
+      {head}
+      {!seat.custodian?.accepted && <Note tone="warn" title="Your organization has not accepted its seat yet" action={<Btn sm to={`${base}/council`}>Open Council</Btn>}>You can vote once it has.</Note>}
+      <Tabs value={tab} onChange={setTab} tabs={[['mine', 'Needs you', lists.mine.length], ['others', 'Waiting on others', lists.others.length], ['decided', 'Decided', lists.decided.length]]} />
+      <div data-tour="queue">
+        {list.length ? (
+          <Rows>
+            {list.map((w) => {
+              const p = periodOf(w);
+              const yes = w.votes.filter((v) => v.approve).length;
+              const mine = vote(w);
+              return (
+                <Row key={w.id} icon="scale" tone={tab === 'mine' ? 'warn' : undefined} title={`#${w.id}, ${w.requesterName ?? 'an authority'}`} to={`${base}/review/${w.id}`} right={<><Seats votes={w.votes} />{w.status === 'pending' ? <Tag tone="warn">{yes} of 2 approvals</Tag> : <WarrantTag status={w.status} />}</>}>
+                  {KIND_LABEL[w.kind]}. {plural(p.days, 'day')}, {p.from} to {p.to}. Filed {date(w.filedAt)}{mine && `. You ${mine.approve ? 'approved' : 'refused'}`}{w.violation && '. The account was in another country'}
+                </Row>
+              );
+            })}
+          </Rows>
         ) : (
-          <div className="scroll-x">
-            <table className="t">
-              <thead><tr><th>Warrant</th><th>Authority</th><th>Account</th><th>Period</th><th>Custodians</th><th>{tab === 'decided' ? 'Outcome' : 'Your vote'}</th><th className="right">Filed</th></tr></thead>
-              <tbody>
-                {list.map((w) => {
-                  const v = voted(w);
-                  return (
-                    <tr key={w.id} className="click" onClick={() => nav(`${base}/${w.id}`)}>
-                      <th><Link className="rowlink" to={`${base}/${w.id}`} onClick={(e) => e.stopPropagation()}>#{w.id}</Link><span className="sub">{w.reference || '—'}</span></th>
-                      <td>{w.requesterName ?? 'Authority'}<span className="sub">{KIND_LABEL[w.kind]}</span></td>
-                      <td><span className="row-s"><Subject w={w} />{w.violation && <Tag tone="bad" icon="alert">Jurisdiction</Tag>}</span></td>
-                      <td className="small"><Period w={w} /><span className="sub">{Math.round((w.to - w.from) / 86400)} days</span></td>
-                      <td><Votes w={w} /></td>
-                      <td>
-                        {tab === 'decided' ? <WarrantTag status={w.status} /> : v ? <Tag tone={v.approve ? 'ok' : 'bad'} icon={v.approve ? 'check' : 'x'}>{v.approve ? 'Approved' : 'Rejected'}</Tag> : <span className="btn sm pri" style={{ pointerEvents: 'none' }}>Review <Icon name="arrow" size={13} /></span>}
-                      </td>
-                      <td className="right small muted nowrap" title={dateTime(w.filedAt)}>{ago(w.filedAt)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <Empty icon="checkc" title={tab === 'mine' ? 'Nothing needs your decision' : 'Nothing here'} action={tab !== 'decided' && lists.decided.length > 0 && <Btn onClick={() => setTab('decided')}>See past decisions</Btn>}>
+            {tab === 'mine' ? 'When an authority files a warrant it appears here and we email every owner and admin.' : tab === 'others' ? 'Warrants you have voted on appear here until another custodian decides.' : 'Warrants the custodians have decided are kept here.'}
+          </Empty>
         )}
-      </section>
-    </div>
+      </div>
+    </>
   );
 }

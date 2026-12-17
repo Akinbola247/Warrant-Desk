@@ -1,40 +1,18 @@
 import { useDenyList } from '../../lib/queries';
-import { ago, dateTime } from '../../lib/format';
-import { AccountLink, Empty, ErrorNote, Loading, PageHead, TxLink } from '../../ui/kit';
+import { date } from '../../lib/format';
+import { AccountLink, Await, Empty, Head, Lnk, Table, TxLink } from '../../ui/kit';
 
-/** Current deny-list entries. Removals stay on the transparency log, not here. */
+/** Accounts blocked now. Blocks that were lifted stay in the list of events. */
 export default function DenyList() {
   const deny = useDenyList();
   return (
-    <div className="stack-l">
-      <PageHead
-        title="Deny list"
-        sub="Accounts the operator has frozen. A listed account cannot send, receive, or withdraw confidential USDC. The entry and the reason are public, and they take effect at once."
-      />
-      {deny.isLoading ? <Loading /> : deny.isError ? <ErrorNote error={deny.error} /> : (
-        <section className="card">
-          <div className="toolbar"><span className="grow small muted">{deny.data?.accounts.length ?? 0} {deny.data?.accounts.length === 1 ? 'account' : 'accounts'}</span></div>
-          {!deny.data?.accounts.length ? (
-            <Empty icon="checkCircle" title="No account is on the deny list">A denied account cannot send, receive or withdraw confidential USDC until it is removed.</Empty>
-          ) : (
-            <div className="scroll-x">
-              <table className="t">
-                <thead><tr><th>Account</th><th>Reason</th><th>Transaction</th><th className="right">Since</th></tr></thead>
-                <tbody>
-                  {deny.data.accounts.map((d) => (
-                    <tr key={d.account}>
-                      <th><AccountLink id={d.account} /></th>
-                      <td>{d.reason}</td>
-                      <td><TxLink tx={d.tx} /></td>
-                      <td className="right small muted nowrap" title={dateTime(d.at)}>{ago(d.at)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      )}
-    </div>
+    <>
+      <Head title="Blocked accounts" sub="A blocked account cannot send, receive or withdraw. Warrant Desk adds and removes blocks, and every change is public." />
+      <Await q={deny} what="The blocked accounts could not be loaded">
+        {({ accounts }) => (!accounts.length ? <Empty icon="checkc" title="No account is blocked">If one is, its address and the reason will appear here.</Empty> : (
+          <Table cols={['Account', 'Reason', 'Since', 'Proof']} rows={accounts.map((d) => ({ key: d.account, cells: [<AccountLink id={d.account} />, d.reason, date(d.at), <TxLink tx={d.tx} />] }))} foot={<>Blocks that were lifted are kept in <Lnk to="/public/log?tab=events">all events</Lnk>.</>} />
+        ))}
+      </Await>
+    </>
   );
 }

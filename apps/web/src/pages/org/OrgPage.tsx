@@ -1,216 +1,186 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/client';
-import { useMe, useOrg } from '../../lib/queries';
-import { useOrgContext } from '../../lib/useOrg';
-import { ago, dateTime } from '../../lib/format';
-import { Avatar, Banner, Country, Dialog, Empty, ErrorNote, Field, Icon, type Invitation, InvitationResult, Loading, Note, PageHead, Spinner, Tag, useAction, useToast } from '../../ui/kit';
+import { countryName } from '../../lib/countries';
+import { date, dateTime, plural } from '../../lib/format';
+import { type OrgDetail, useOrg } from '../../lib/queries';
+import { type OrgContext, useOrgContext } from '../../lib/useOrg';
+import { useTab } from '../../lib/useTab';
 import { KIND_LABEL as WS_KIND } from '../../lib/workspace';
-import { BusinessForm, LegalNameEditor, VerificationSummary } from '../../ui/verify';
-import { AccountCard } from '../me/Home';
+import { ApprovalTrack, useAllowed, useApproval } from '../../ui/approval';
+import { AddrFull, Await, Btn, Dialog, ErrorNote, Head, type Invitation, InvitationResult, KV, Lnk, Note, Sec, Table, Tabs, Tag, Term, TextField, TxLink, Options, onSubmit, useAction } from '../../ui/kit';
+import { AccountState } from '../../ui/money';
+import { NotFound } from '../../ui/shell';
+import { BusinessForm, LegalNameDialog } from '../../ui/verify';
+import { KIND_LABEL } from '../../ui/warrant';
 import { AccountAccess } from './AccountAccess';
+import { CreateAccount } from './CreateAccount';
 
-const KIND_NOTE: Record<string, string> = {
-  business: 'A business pays and gets paid in confidential USDC from its own account, after business verification.',
-  authority: 'Your authority files warrants from its own account. Custodians must accredit that account before it can file.',
-  custodian: 'Your organization holds one share of the auditor key. Its account votes on warrants and proposals; its node computes disclosures.',
-  operator: 'The operator onboards parties, runs the services and proposes governance changes. It cannot approve a warrant or open a balance.',
-};
-const ROLE_HELP: Record<string, string> = {
-  owner: 'Full control, including members',
-  admin: 'Manages members and settings',
+export const ROLE: Record<string, string> = {
+  owner: 'Everything, including people and settings',
+  admin: 'Manages people and settings',
   officer: 'Acts for the organization',
-  member: 'Can view',
+  member: 'Can look, cannot act',
+};
+export const roleName = (r: string) => r[0].toUpperCase() + r.slice(1);
+
+const LOCKED: Record<string, string> = { business: 'Locked since verification', authority: 'Locked since approval', custodian: 'Locked since taking a seat' };
+const NAME_HELP: Record<string, string> = {
+  business: 'Use the name exactly as registered. It cannot be changed after verification.',
+  authority: 'Use the official name. It cannot be changed once the authority is approved to file.',
+  custodian: 'Use the official name. It cannot be changed once the organization has a seat.',
+  operator: 'Use the official name.',
 };
 
-function nameHelp(kind: string, locked: boolean) {
-  if (kind === 'business') return locked ? 'This business is verified, so its legal name can no longer be changed.' : 'Owners and admins can change this until the business is verified.';
-  if (kind === 'authority') return locked ? 'This authority is accredited, so its legal name can no longer be changed.' : 'Owners and admins can change this until the authority is accredited.';
-  if (kind === 'custodian') return locked ? 'This organization is seated, so its legal name can no longer be changed.' : 'Owners and admins can change this until the organization is seated.';
-  return 'Owners and admins can change this name.';
-}
-
-function Sec({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
+function Details({ ctx, d }: { ctx: OrgContext; d: OrgDetail }) {
+  const qc = useQueryClient();
+  const [renaming, setRenaming] = useState(false);
+  const o = d.organization;
+  const business = o.kind === 'business';
   return (
-    <div className="form-sec">
-      <div className="intro"><h4>{title}</h4><p>{sub}</p></div>
-      <div className="stack" style={{ minWidth: 0 }}>{children}</div>
-    </div>
+    <>
+      <KV rows={[
+        ['Legal name', <>{o.legal_name} {d.nameLocked ? <span className="fine-i">{LOCKED[o.kind] ?? 'Locked'}</span> : ctx.isAdmin && <Btn sm icon="edit" onClick={() => setRenaming(true)}>Correct it</Btn>}</>],
+        ['Kind', <>{WS_KIND[ctx.org.kind]}{o.authority_kind && `. ${KIND_LABEL[o.authority_kind as keyof typeof KIND_LABEL] ?? o.authority_kind}`}</>],
+        ['Country', countryName(o.country)],
+        ['Your role', roleName(ctx.org.role)],
+        (o.status === 'suspended' || o.status === 'closed') && ['Status', <Tag tone="warn">{roleName(o.status)}</Tag>],
+        o.kind === 'custodian' && ['Node', o.node_address ? <>Switched on. <Lnk to={`/org/${o.id}/node`}>See its health</Lnk></> : <>Not switched on yet. <Lnk to={`/org/${o.id}/node`}>Set it up</Lnk></>],
+      ]} />
+      <Sec title="Account" right={<AccountState status={ctx.account!.status} />}>
+        <AddrFull value={ctx.account!.address} what="organization account address" />
+        <p className="fine">This is the organization’s public identity on <Term k="stellar">Stellar</Term>. {business ? 'Other Warrant Desk accounts can pay it.' : 'Everything it signs appears under this address.'} <TxLink tx={ctx.account!.deploy_tx}>See when it was created</TxLink></p>
+      </Sec>
+      {renaming && (
+        <LegalNameDialog
+          value={o.legal_name} help={NAME_HELP[o.kind] ?? ''} onClose={() => setRenaming(false)}
+          onSave={async (legalName) => {
+            await api(`/orgs/${o.id}/name`, { legalName }, 'PUT');
+            await Promise.all([qc.invalidateQueries({ queryKey: ['org', o.id] }), qc.invalidateQueries({ queryKey: ['me'] })]);
+          }}
+        />
+      )}
+    </>
   );
 }
 
-export default function OrgPage() {
-  const ctx = useOrgContext();
-  const qc = useQueryClient();
-  const detail = useOrg(ctx?.org.id ?? '');
-  const [toast, say] = useToast();
-  const [email, setEmail] = useState('');
-  const [role, setRole] = useState<'admin' | 'officer' | 'member'>('officer');
-  const [inviting, setInviting] = useState(false);
-  const [kyb, setKyb] = useState(false);
-  const personallyVerified = useMe().data?.verification.status === 'approved';
-
-  const createAccount = useAction(async () => {
-    await api(`/orgs/${ctx!.org.id}/account`, {});
-    await Promise.all([qc.invalidateQueries({ queryKey: ['me'] }), qc.invalidateQueries({ queryKey: ['org', ctx!.org.id] })]);
-    say('Organization account created');
-  });
-  const [created, setCreated] = useState<{ to: string; inv: Invitation } | null>(null);
-  const invite = useAction(async () => {
-    const inv = await api<Invitation>(`/orgs/${ctx!.org.id}/invitations`, { email: email.trim(), role });
-    setCreated({ to: email.trim(), inv });
-    setEmail('');
-    setInviting(false);
-    await qc.invalidateQueries({ queryKey: ['org', ctx!.org.id] });
-  });
-
-  if (!ctx) return <Empty icon="lock" title="Not a member">You are not a member of this organization.</Empty>;
-  if (detail.isLoading) return <Loading />;
-  if (detail.error) return <ErrorNote error={detail.error} />;
-  const d = detail.data!;
-  const o = d.organization;
-  const account = ctx.account;
-  const pendingInv = d.invitations.filter((i) => !i.accepted_at && new Date(i.expires_at) >= new Date());
-
+function Verification({ ctx, d }: { ctx: OrgContext; d: OrgDetail }) {
+  const v = d.verification;
+  const me = ctx.me.verification.status === 'approved';
+  const b = v.business;
+  const facts = b && <KV rows={[['Registration number', b.registrationNumber], ['Official register', b.registry], ['Registered address', b.address], b.website ? ['Website', b.website] : null, v.country ? ['Country', countryName(v.country)] : null, v.onchain_tx ? ['Recorded on Stellar', <>{v.onchain_at && `${date(v.onchain_at)}. `}<TxLink tx={v.onchain_tx} /></>] : null]} />;
+  if (v.status === 'approved') return <><Note tone="ok" title={`${d.organization.legal_name} is verified`}>Payroll is open and there is no monthly limit on moving money in or out.</Note>{facts}</>;
+  if (v.status === 'pending') return <><Note tone="info" title="Warrant Desk is checking your details">You don’t need to do anything. We will email you with the result.</Note>{facts}</>;
+  if (v.status === 'rejected' || v.status === 'on_hold') return <><Note tone="warn" title="Warrant Desk could not verify this business">{v.reason ?? 'We will email you with the next step.'}</Note>{facts}</>;
   return (
-    <div className="stack-l">
-      {toast}
-      <PageHead
-        title="Organization settings"
-        meta={<Tag tone={o.status === 'active' ? 'ok' : 'warn'}>{o.status[0].toUpperCase() + o.status.slice(1).replace(/_/g, ' ')}</Tag>}
-        sub={<>{o.legal_name} · {WS_KIND[o.kind as keyof typeof WS_KIND] ?? o.kind} · <Country code={o.country} /> · you are {ctx.org.role}</>}
-      />
-      {!account && <Banner tone="brand" icon="wallet" title="Create the organization’s account" action={ctx.isAdmin ? <button className="btn pri" onClick={() => createAccount.run()} disabled={createAccount.busy}>{createAccount.busy && <Spinner />}{createAccount.busy ? 'Creating on Stellar…' : 'Create account'}</button> : undefined}>
-        {ctx.isAdmin ? 'The organization acts on Stellar from its own smart account, controlled by your passkey. Once it is live, open its wallet and confirm your passkey to turn on private payments. The operator pays the network fees.' : 'An owner or admin creates it.'}
-        <ErrorNote error={createAccount.error} />
-      </Banner>}
+    <>
+      {v.status === 'retry' && <Note tone="warn" title="One correction is needed">{v.reason ? `Warrant Desk wrote: “${v.reason}”` : 'Check the details and send them again.'}</Note>}
+      <p>Needed for payroll, and it removes the monthly limit on moving money in and out. Approved authorities in the country it is registered in can then file warrants about its account.</p>
+      {!ctx.isAdmin ? <Note title="An owner or admin sends the details">You can see the result here.</Note> : (
+        <>
+          {!me && <Note tone="warn" title="Verify your own identity first" action={<Btn sm kind="pri" to="/verify">Verify</Btn>}>The person who sends the business details must be verified. It takes about 2 minutes.</Note>}
+          <BusinessForm orgId={ctx.org.id} initial={b} disabled={!me} />
+        </>
+      )}
+    </>
+  );
+}
 
-      <section className="card">
-        <Sec title="Profile" sub={KIND_NOTE[o.kind] ?? ''}>
-          <dl className="kv">
-            <dt>Legal name</dt>
-            <dd>
-              <LegalNameEditor
-                id="org-legal-name"
-                value={o.legal_name}
-                canEdit={ctx.isAdmin}
-                locked={d.nameLocked}
-                help={nameHelp(o.kind, d.nameLocked)}
-                onSave={async (legalName) => {
-                  await api(`/orgs/${o.id}/name`, { legalName }, 'PUT');
-                  await Promise.all([qc.invalidateQueries({ queryKey: ['org', o.id] }), qc.invalidateQueries({ queryKey: ['me'] })]);
-                  say('Legal name updated');
-                }}
-              />
-            </dd>
-            <dt>Kind</dt><dd>{WS_KIND[o.kind as keyof typeof WS_KIND] ?? o.kind}{o.authority_kind && ` · ${o.authority_kind.replace(/_/g, ' ')}`}</dd>
-            <dt>Country</dt><dd><Country code={o.country} /></dd>
-          </dl>
+function Approval({ ctx }: { ctx: OrgContext }) {
+  const a = useApproval(ctx.account?.address);
+  const { rule } = useAllowed(a.requester);
+  return (
+    <>
+      {a.requester?.status === 'suspended' && <Note tone="bad" title="Your authority is suspended">{a.requester.suspension ? `Reason on the public record: “${a.requester.suspension}”. ` : ''}You cannot file or open records. Filing again needs a new vote by the custodians.</Note>}
+      <ApprovalTrack hasAccount={Boolean(ctx.account)} pending={a.pending} approved={a.requester} />
+      {a.requester ? (
+        <KV rows={[
+          ['Kind of authority', KIND_LABEL[a.requester.kind]],
+          ['Can file about accounts verified in', countryName(a.requester.country)],
+          ['Approved on', date(a.requester.accreditedAt)],
+          rule ? ['Longest period', plural(rule.max_window_days, 'day')] : ['Rules', 'None are in force for this country yet, so nothing can be filed'],
+          rule && ['Longest delayed notice', rule.max_embargo_days ? plural(rule.max_embargo_days, 'day') : 'Not allowed. The holder is told when you file'],
+          rule && ['An approval lasts', plural(rule.expiry_days, 'day')],
+        ]} />
+      ) : <p>You don’t need to do anything right now. Warrant Desk proposes your authority after checking its papers, and the custodians vote.</p>}
+      <p className="fine"><Lnk to="/public/rules">Read the rules for every country</Lnk></p>
+    </>
+  );
+}
+
+const INVITE_ROLES = ['officer', 'admin', 'member'] as const;
+
+function People({ ctx, d }: { ctx: OrgContext; d: OrgDetail }) {
+  const qc = useQueryClient();
+  const [inviting, setInviting] = useState(false);
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState<(typeof INVITE_ROLES)[number]>('officer');
+  const [sent, setSent] = useState<{ to: string; inv: Invitation } | null>(null);
+  const invite = useAction(async () => {
+    const to = email.trim();
+    const inv = await api<Invitation>(`/orgs/${ctx.org.id}/invitations`, { email: to, role });
+    setSent({ to, inv });
+    setEmail('');
+    await qc.invalidateQueries({ queryKey: ['org', ctx.org.id] });
+  });
+  const close = () => { setInviting(false); setSent(null); invite.setError(null); };
+  const open = d.invitations.filter((i) => !i.accepted_at);
+  const valid = /^\S+@\S+\.\S+$/.test(email.trim());
+  return (
+    <>
+      <Table cols={['Person', 'Role', 'What that allows', 'Joined']} rows={d.members.map((m) => ({ key: m.id, cells: [<><b>{m.name}</b>{m.id === ctx.me.user.id && ' (you)'}<span className="under">{m.email}</span></>, roleName(m.role), ROLE[m.role], date(m.created_at)] }))} />
+      {ctx.isAdmin && open.length > 0 && (
+        <Sec title="Invitations">
+          <Table cols={['Email', 'Role', 'Sent', 'Status']} rows={open.map((i) => ({ key: i.id, cells: [i.email, roleName(i.role), dateTime(i.created_at), new Date(i.expires_at) < new Date() ? <Tag>Expired</Tag> : <Tag tone="info">Open until {date(i.expires_at)}</Tag>] }))} />
         </Sec>
-
-        <Sec title="Account on Stellar" sub="A smart account created by one officer’s passkey, who can let other officers sign too. It signs every action the organization takes on-chain.">
-          {account ? (
-            <>
-              <AccountCard a={account} title="Organization account" />
-              {!ctx.canSign && account.status === 'deployed' && <Note tone="warn">You cannot sign for this account yet. The officer who created it can give you access below.</Note>}
-            </>
-          ) : <span className="small muted">Not created yet.</span>}
-        </Sec>
-
-        {o.kind === 'business' && (
-          <Sec title="Business verification" sub="The operator’s compliance desk checks your registration against the official register. The person submitting must have verified their own identity.">
-            <VerificationSummary v={d.verification} />
-            {d.verification.status === 'pending' && <Note tone="info" icon="clock">Under review by the operator’s compliance desk.</Note>}
-            {d.verification.business && <span className="small muted">{d.verification.business.registry} · <span className="mono">{d.verification.business.registrationNumber}</span></span>}
-            {ctx.isAdmin && !personallyVerified && <Note tone="warn">Verify your own identity before submitting. <Link to="/verify">Verify now</Link></Note>}
-            {kyb ? (
-              <BusinessForm orgId={o.id} initial={d.verification.business} onDone={() => setKyb(false)} />
-            ) : ctx.isAdmin && (d.verification.status === 'not_started' || d.verification.status === 'retry') && (
-              <div><button className="btn pri" disabled={!personallyVerified} onClick={() => setKyb(true)}>{d.verification.status === 'retry' ? 'Correct and resubmit' : 'Submit registration'}</button></div>
-            )}
-          </Sec>
-        )}
-        {o.kind === 'custodian' && (
-          <Sec title="Node" sub="Holds your share of the auditor key. Activate the node prepared for this organization.">
-            {o.node_address ? (
-              <dl className="kv"><dt>Address</dt><dd className="mono break">{o.node_address}</dd><dt>URL</dt><dd>{o.node_url}</dd></dl>
-            ) : <span className="small muted">No node activated yet.</span>}
-            <div><Link className="btn sec" to={`/org/${o.id}/node`}>Manage node <Icon name="arrow" size={14} /></Link></div>
-          </Sec>
-        )}
-        {o.kind === 'authority' && (
-          <Sec title="Accreditation" sub="The operator proposes your accreditation; two of three custodians must approve. The result is on the public list of authorities.">
-            <div className="row-s"><Link className="btn sec" to={`/org/${o.id}/warrants`}>See accreditation status <Icon name="arrow" size={14} /></Link><Link className="btn ghost" to="/public/authorities">Public list</Link></div>
-          </Sec>
-        )}
-      </section>
-
-      {account?.status === 'deployed' && <AccountAccess ctx={ctx} say={say} />}
-
-      <section className="card">
-        <div className="card-h">
-          <div className="grow"><h3>Members</h3><p>{d.members.length} member{d.members.length === 1 ? '' : 's'}{pendingInv.length ? ` · ${pendingInv.length} invitation${pendingInv.length === 1 ? '' : 's'} pending` : ''}</p></div>
-          {ctx.isAdmin && <button className="btn sm pri" onClick={() => setInviting(true)}><Icon name="userPlus" size={14} />Invite</button>}
-        </div>
-        {created && <div className="card-b" style={{ paddingBottom: 0 }}><InvitationResult to={created.to} inv={created.inv} onClose={() => setCreated(null)} /></div>}
-        <div className="scroll-x">
-          <table className="t">
-            <thead><tr><th>Person</th><th>Role</th><th className="right">Joined</th></tr></thead>
-            <tbody>
-              {d.members.map((m) => (
-                <tr key={m.id}>
-                  <th><span className="row-s" style={{ flexWrap: 'nowrap' }}><Avatar name={m.name} size="sm" /><span>{m.name}<span className="sub">{m.email}</span></span></span></th>
-                  <td><Tag tone={m.role === 'owner' ? 'info' : 'mut'}>{m.role[0].toUpperCase() + m.role.slice(1)}</Tag><span className="sub">{ROLE_HELP[m.role]}</span></td>
-                  <td className="right small muted nowrap" title={dateTime(m.created_at)}>{ago(m.created_at)}</td>
-                </tr>
-              ))}
-              {ctx.isAdmin && d.invitations.filter((i) => !i.accepted_at).map((i) => {
-                const expired = new Date(i.expires_at) < new Date();
-                return (
-                  <tr key={i.id}>
-                    <th><span className="row-s" style={{ flexWrap: 'nowrap' }}><span className="ic-tile sm"><Icon name="mail" size={14} /></span><span>{i.email}<span className="sub">Invited {ago(i.created_at)}</span></span></span></th>
-                    <td><Tag tone="mut">{i.role[0].toUpperCase() + i.role.slice(1)}</Tag></td>
-                    <td className="right">{expired ? <Tag>Expired</Tag> : <Tag tone="warn" icon="clock">Pending</Tag>}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
+      )}
+      {ctx.isAdmin ? <div className="acts" data-tour="invite"><Btn icon="plus" onClick={() => setInviting(true)}>Invite someone</Btn></div> : <p className="fine">Owners and admins can invite people.</p>}
       {inviting && (
         <Dialog
-          title={`Invite someone to ${o.legal_name}`}
-          sub="They receive an email with a link, then create a passkey."
-          icon="userPlus"
-          onClose={() => setInviting(false)}
-          footer={<><button className="btn sec" onClick={() => setInviting(false)}>Cancel</button><button className="btn pri" form="org-invite" disabled={invite.busy || !/^\S+@\S+\.\S+$/.test(email.trim())}>{invite.busy && <Spinner />}Send invitation</button></>}
+          title={sent ? 'Invitation created' : 'Invite someone'} onClose={close} busy={invite.busy}
+          footer={sent ? <><Btn onClick={() => setSent(null)}>Invite another</Btn><Btn kind="pri" onClick={close}>Done</Btn></> : <><Btn onClick={close} disabled={invite.busy}>Cancel</Btn><Btn kind="pri" submit="invite" busy={invite.busy} disabled={!valid}>Send invitation</Btn></>}
         >
-          <form
-            id="org-invite"
-            className="stack"
-            onSubmit={(e) => {
-              e.preventDefault();
-              invite.run();
-            }}
-          >
-            <Field label="Email" htmlFor="inv-email"><input id="inv-email" className="in" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus /></Field>
-            <Field label="Role" htmlFor="inv-role">
-              <div className="stack-s">
-                {(['admin', 'officer', 'member'] as const).map((r) => (
-                  <label key={r} className="choice">
-                    <input type="radio" name="inv-role" checked={role === r} onChange={() => setRole(r)} />
-                    <span><b>{r[0].toUpperCase() + r.slice(1)}</b><span className="xs muted" style={{ display: 'block' }}>{ROLE_HELP[r]}</span></span>
-                  </label>
-                ))}
-              </div>
-            </Field>
-            <ErrorNote error={invite.error} />
-          </form>
+          {sent ? <InvitationResult to={sent.to} inv={sent.inv} /> : (
+            <form id="invite" onSubmit={onSubmit(() => valid && invite.run())}>
+              <TextField label="Email" type="email" placeholder="name@company.com" help="The invitation works only for this email, for 14 days." value={email} onChange={setEmail} required />
+              <p className="lbl">Role</p>
+              <Options label="Role" value={role} onChange={setRole} options={INVITE_ROLES.map((r) => [r, roleName(r), ROLE[r]])} />
+              {role !== 'member' && <Note tone="info" title="A role does not let someone sign">After they join, the person who created the account gives signing access separately.</Note>}
+              <ErrorNote error={invite.error} />
+            </form>
+          )}
         </Dialog>
       )}
-    </div>
+    </>
+  );
+}
+
+const TABS = ['details', 'verify', 'people', 'signing'] as const;
+
+export default function OrgPage() {
+  const ctx = useOrgContext();
+  const detail = useOrg(ctx?.org.id ?? '');
+  const [picked, setTab] = useTab(TABS, 'details');
+  if (!ctx) return <NotFound />;
+  const kind = ctx.org.kind;
+  const second = kind === 'business' ? 'Verification' : kind === 'authority' ? 'Approval to file' : null;
+  const tab = picked === 'verify' && !second ? 'details' : picked;
+  const needsAccount = !ctx.account && (tab === 'details' || tab === 'signing');
+  return (
+    <>
+      <Head title="Organization" sub={ctx.org.legal_name} />
+      <Tabs value={tab} onChange={setTab} tabs={[['details', 'Details'], ...(second ? [['verify', second] as ['verify', string]] : []), ['people', 'People'], ['signing', 'Signing']]} />
+      <Await q={detail} what="The organization could not be loaded" lines={6}>
+        {(d) => (
+          <>
+            {needsAccount ? <CreateAccount ctx={ctx} />
+              : tab === 'details' ? <Details ctx={ctx} d={d} />
+                : tab === 'verify' ? (kind === 'business' ? <Verification ctx={ctx} d={d} /> : <Approval ctx={ctx} />)
+                  : tab === 'people' ? <People ctx={ctx} d={d} />
+                    : ctx.account!.status === 'deployed' ? <AccountAccess ctx={ctx} /> : <Note tone="info" title="The account is being created">You can choose who signs in about a minute.</Note>}
+          </>
+        )}
+      </Await>
+    </>
   );
 }

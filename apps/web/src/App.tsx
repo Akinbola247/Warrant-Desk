@@ -1,6 +1,8 @@
 import { Suspense, lazy } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
-import { AppShell, PublicShell } from './ui/shell';
+import { AppShell, NotFound, PublicShell } from './ui/shell';
+import { ExplainProvider } from './ui/help';
+import { Loading, Toaster } from './ui/kit';
 import Landing from './pages/Landing';
 const SignIn = lazy(() => import('./pages/auth/SignIn'));
 const SignUp = lazy(() => import('./pages/auth/SignUp'));
@@ -32,11 +34,11 @@ const Authorities = lazy(() => import('./pages/public/Authorities'));
 const Refusals = lazy(() => import('./pages/public/Refusals'));
 const DenyList = lazy(() => import('./pages/public/DenyList'));
 const Rules = lazy(() => import('./pages/public/Rules'));
-import { Empty, Loading } from './ui/kit';
 
 export default function App() {
   return (
-    <Suspense fallback={<div className="page"><Loading /></div>}>
+    <ExplainProvider>
+    <Suspense fallback={<div className="page"><Loading lines={6} big /></div>}>
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/signin" element={<SignIn />} />
@@ -79,8 +81,10 @@ export default function App() {
         </Route>
 
         <Route path="/public" element={<Navigate to="/public/log" replace />} />
-        <Route path="*" element={<div className="page"><Empty>This page does not exist.</Empty></div>} />
+        <Route path="*" element={<NotFound />} />
       </Routes>
     </Suspense>
+    <Toaster />
+    </ExplainProvider>
   );
 }

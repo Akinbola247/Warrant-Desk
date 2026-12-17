@@ -42,18 +42,34 @@ export function isoDay(d: Date = new Date()): string {
 export const unixDate = (s: number) => date(new Date(s * 1000).toISOString());
 export const unixDateTime = (s: number) => dateTime(new Date(s * 1000).toISOString());
 
-/** USDC has 7 decimals on Stellar. */
-export function usdc(stroops: bigint): string {
+const utcDateFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+/** Warrant periods are whole UTC days. */
+const utcDate = (s: number) => utcDateFmt.format(new Date(s * 1000));
+
+/** The first and last day a warrant covers. On-chain the end is the instant after the last day. */
+export const periodOf = (w: { from: number; to: number }) => ({ from: utcDate(w.from), to: utcDate(w.to - 1), days: Math.max(1, Math.ceil((w.to - w.from) / 86_400)) });
+
+export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
+
+/** USDC has 7 decimals on Stellar. Shown with two, and rounded down so a balance is never overstated. */
+export function usdcPlain(stroops: bigint): string {
   const neg = stroops < 0n;
   const v = neg ? -stroops : stroops;
-  const whole = v / 10_000_000n;
   const frac = (v % 10_000_000n).toString().padStart(7, '0').slice(0, 2);
-  return `${neg ? '−' : ''}$${whole.toLocaleString('en-US')}.${frac}`;
+  return `${neg ? '−' : ''}${(v / 10_000_000n).toLocaleString('en-GB')}.${frac}`;
 }
+
+/** The exact amount, as typed into a form. */
+export function usdcInput(stroops: bigint): string {
+  const frac = (stroops % 10_000_000n).toString().padStart(7, '0').replace(/0+$/, '');
+  return `${stroops / 10_000_000n}${frac ? `.${frac.padEnd(2, '0')}` : ''}`;
+}
+
+export const usdc = (stroops: bigint) => `${usdcPlain(stroops)} USDC`;
 
 export function parseUsdc(input: string): bigint {
   const m = /^\s*(\d+)(?:\.(\d{0,7}))?\s*$/.exec(input.replace(/,/g, ''));
-  if (!m) throw new Error('enter an amount like 1250.00');
+  if (!m) throw new Error('Enter an amount like 1250.00.');
   return BigInt(m[1]) * 10_000_000n + BigInt((m[2] ?? '').padEnd(7, '0'));
 }
 

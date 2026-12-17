@@ -42,8 +42,8 @@ export const useAccess = (orgId: string) => useQuery({ queryKey: ['access', orgI
 
 /** What a rule covers, in words. */
 export function scopeLabel(contract: string): string {
-  if (contract === chain.contracts.token) return 'Confidential USDC';
-  if (contract === chain.contracts.usdc) return 'USDC deposits';
+  if (contract === chain.contracts.token) return 'Payments and withdrawals';
+  if (contract === chain.contracts.usdc) return 'Moving public money in';
   if (contract === chain.contracts.registry) return 'Warrants and votes';
   return contract;
 }
@@ -78,8 +78,8 @@ export async function giveAccess(
   const [{ xdr, Address, nativeToScVal, scValToNative }] = await Promise.all([import('@stellar/stellar-sdk')]);
   let sealedKey;
   if (access.kind === 'business') {
-    if (!passkey.sealingKey) throw new Error(`${member.name} has not set up their passkey to receive the account key yet`);
-    progress('Unlocking the account key with your passkey');
+    if (!passkey.sealingKey) throw new Error(`${member.name} has to set up their passkey first. Ask them to open this page.`);
+    progress('Confirm with your passkey: share the balance with them');
     const [{ walletKeys }, { shareAccountKey }] = await Promise.all([import('./wallet'), import('@warrant-desk/sdk')]);
     sealedKey = shareAccountKey(await walletKeys(account), fromB64(passkey.sealingKey), account.address, passkey.credentialId);
   }
@@ -93,7 +93,7 @@ export async function giveAccess(
       rules[contract] = have.id;
       continue;
     }
-    progress(`Adding ${member.name}’s passkey for ${scopeLabel(contract).toLowerCase()}: confirm with your passkey`);
+    progress(`Confirm with your passkey: ${scopeLabel(contract).toLowerCase()}`);
     const r = await relay(account, {
       contract: account.address,
       fn: 'add_context_rule',
@@ -110,7 +110,7 @@ export async function giveAccess(
     });
     rules[contract] = Number((scValToNative(xdr.ScVal.fromXDR(r.returnValue!, 'base64')) as { id: number }).id);
   }
-  progress('Recording the access');
+  progress('Saving the change');
   await api(`/orgs/${orgId}/access`, { userId: member.userId, credentialId: passkey.credentialId, rules, sealedKey });
 }
 
@@ -119,9 +119,9 @@ export async function removeAccess(orgId: string, account: AccountRow, member: A
   const { nativeToScVal } = await import('@stellar/stellar-sdk');
   const { rules } = await api<{ rules: { id: number; contract: string }[] }>(`/orgs/${orgId}/access/${member.userId}/rules`);
   for (const r of rules) {
-    progress(`Removing ${member.name}’s passkey for ${scopeLabel(r.contract).toLowerCase()}: confirm with your passkey`);
+    progress(`Confirm with your passkey: remove ${scopeLabel(r.contract).toLowerCase()}`);
     await relay(account, { contract: account.address, fn: 'remove_context_rule', args: [nativeToScVal(r.id, { type: 'u32' })] });
   }
-  progress('Recording the change');
+  progress('Saving the change');
   await api(`/orgs/${orgId}/access/${member.userId}`, undefined, 'DELETE');
 }

@@ -1,155 +1,107 @@
-import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { acceptNomination, voteProposal } from '../../lib/registry';
-import { type Proposal, type Seat, useProposals, useRequesters } from '../../lib/queries';
+import { actionParts, proposalMeaning, proposalStage, proposalTitle } from '../../lib/describe';
+import { date, plural } from '../../lib/format';
+import { useNames } from '../../lib/names';
+import { type Proposal, useProposals } from '../../lib/queries';
+import { acceptNomination, acceptSeat, voteProposal } from '../../lib/registry';
 import { useOrgContext } from '../../lib/useOrg';
-import { useTab } from '../../lib/useTab';
-import { actionParts, proposalTitle } from '../../lib/describe';
-import { ago, dateTime, unixDateTime } from '../../lib/format';
-import { Banner, Empty, ErrorNote, Icon, Loading, Note, PageHead, ProposalTag, Quorum, Spinner, Tabs, Tag, useAction } from '../../ui/kit';
+import { AreaField, Btn, Checks, Dialog, Empty, ErrorNote, Failed, Head, Loading, Note, Row, Rows, Sec, Table, Tag, Term, toast, useAction } from '../../ui/kit';
+import { ProposalCard } from '../../ui/proposal';
+import { NotFound } from '../../ui/shell';
 import { useSeat } from './common';
-
-function ActionDetail({ action }: { action: unknown }) {
-  const [tag, v] = actionParts(action);
-  return <pre className="json">{JSON.stringify({ [tag]: v }, null, 2)}</pre>;
-}
-
-function SeatCard({ s, mine }: { s: Seat; mine: boolean }) {
-  return (
-    <div className={`seat-card${mine ? ' mine' : ''}`}>
-      <div className="between">
-        <span className="lbl">Seat {s.seat}</span>
-        {!s.custodian ? <Tag tone="mut">Vacant</Tag> : s.custodian.accepted ? <Tag tone="ok" icon="check">Accepted</Tag> : <Tag tone="warn" icon="clock">Not accepted</Tag>}
-      </div>
-      <b>{s.custodian?.name ?? 'No custodian'}</b>
-      <span className="xs muted">{s.custodian ? (s.custodian.key_share ? 'Holds a key share' : 'No key share yet') : 'Seated by the operator while forming, then by proposal'}{mine && ' · your organization'}</span>
-    </div>
-  );
-}
 
 export default function Council() {
   const ctx = useOrgContext();
   const qc = useQueryClient();
   const proposals = useProposals();
-  const requesters = useRequesters();
+  const names = useNames();
   const { seat, council } = useSeat(ctx);
-  const [tab, setTab] = useTab(['open', 'history'] as const, 'open');
-  const [notes, setNotes] = useState<Record<number, string>>({});
-  const names = useMemo(() => new Map((requesters.data?.requesters ?? []).map((r) => [r.account, r.name])), [requesters.data]);
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ['council'] }), qc.invalidateQueries({ queryKey: ['proposals'] })]);
-
-  const vote = useAction(async (p: Proposal, approve: boolean) => {
-    await voteProposal(ctx!.account!, p.id, seat!.seat, approve, (notes[p.id] ?? '').trim());
+  const [ask, setAsk] = useState<{ p: Proposal; approve: boolean } | null>(null);
+  const [offer, setOffer] = useState<{ p?: Proposal; seat: number } | null>(null);
+  const [note, setNote] = useState('');
+  const refresh = () => Promise.all(['council', 'proposals'].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+  const vote = useAction(async () => {
+    await voteProposal(ctx!.account!, ask!.p.id, seat!.seat, ask!.approve, note.trim());
     await refresh();
+    setAsk(null);
+    toast('Your vote is on the public record');
   });
-  const nominate = useAction(async (p: Proposal) => {
-    await acceptNomination(ctx!.account!, p.id);
+  const accept = useAction(async () => {
+    if (offer!.p) await acceptNomination(ctx!.account!, offer!.p.id);
+    else await acceptSeat(ctx!.account!, offer!.seat);
     await refresh();
+    setOffer(null);
+    toast('Accepted');
   });
 
-  if (!ctx) return <Empty icon="lock" title="Not a member">You are not a member of this organization.</Empty>;
-  if (council.isLoading || proposals.isLoading) return <Loading />;
-  const all = proposals.data?.proposals ?? [];
-  const nominations = all.filter((p) => {
-    const [tag, v] = actionParts(p.action);
-    return tag === 'ReplaceCustodian' && (v[0] as { account?: string })?.account === ctx.account?.address && !p.nomineeAccepted && (p.status === 'open' || p.status === 'queued');
-  });
-  const open = all.filter((p) => p.status === 'open' || p.status === 'queued');
-  const closed = all.filter((p) => p.status !== 'open' && p.status !== 'queued');
+  if (!ctx) return <NotFound />;
+  const head = <Head title="Council" sub="The three custodians, and the changes they vote on." />;
+  if (council.isPending || proposals.isPending) return <>{head}<Loading lines={6} /></>;
+  if (!council.data || !proposals.data) return <>{head}<Failed what="The council could not be loaded" retry={() => { void council.refetch(); void proposals.refetch(); }} /></>;
   const c = council.data;
-  const canVote = Boolean(seat?.custodian?.accepted && ctx.canSign);
+  const all = proposals.data.proposals;
+  const nominee = (p: Proposal) => {
+    const [tag, v] = actionParts(p.action);
+    return tag === 'ReplaceCustodian' ? (v[0] as { account?: string; seat?: number }) : undefined;
+  };
+  const offers = all.filter((p) => nominee(p)?.account === ctx.account?.address && !p.nomineeAccepted && (p.status === 'open' || p.status === 'queued'));
+  const voting = all.filter((p) => p.status === 'open');
+  const passed = all.filter((p) => p.status === 'queued');
+  const past = all.filter((p) => p.status !== 'open' && p.status !== 'queued');
+  const accepted = Boolean(seat?.custodian?.accepted);
+  const { delays } = c;
+  const wait = delays.scopeChange ? `Rule and seat changes have a public waiting period of ${plural(Math.round(delays.scopeChange / 86_400), 'day')}.` : undefined;
+  const signing = <Btn sm to={`/org/${ctx.org.id}?tab=signing`}>See who can sign</Btn>;
 
   return (
-    <div className="stack-l">
-      <PageHead
-        title="Council"
-        sub="Governance of the network: who is accredited, which rules apply, who holds the key shares. Every proposal needs two of three custodians and then waits out a timelock."
-        meta={c && <Tag tone={c.phase === 'active' ? 'ok' : 'warn'}>{c.phase === 'active' ? `Active · epoch ${c.epoch}` : c.phase === 'forming' ? 'Forming' : 'Resharing'}</Tag>}
-      />
-      {!ctx.account && <Banner tone="warn" icon="wallet" title="Your organization has no account yet" action={<Link className="btn sm pri" to={`/org/${ctx.org.id}`}>Set it up</Link>}>The operator seats that account.</Banner>}
-
-      {nominations.map((p) => (
-        <Banner key={p.id} tone="info" icon="userPlus" title={`You are nominated in proposal #${p.id}`} action={<button className="btn sm pri" onClick={() => nominate.run(p)} disabled={nominate.busy || !ctx.canSign}>{nominate.busy && <Spinner />}Accept nomination</button>}>
-          {proposalTitle(p.action, names)}. Accept so the proposal can take effect.
-        </Banner>
+    <>
+      {head}
+      {!ctx.account && <Note tone="warn" title="Your organization has no account yet" action={ctx.isAdmin && <Btn sm kind="pri" to={`/org/${ctx.org.id}`}>Create it</Btn>}>A seat is given to that account.</Note>}
+      {offers.map((p) => (
+        <Note key={p.id} tone="info" title={`${ctx.org.legal_name} has been offered seat ${nominee(p)?.seat}`} action={ctx.canSign ? <Btn sm kind="pri" onClick={() => { accept.setError(null); setOffer({ p, seat: Number(nominee(p)?.seat) }); }}>Accept the seat</Btn> : signing}>
+          Accepting means your node will hold one part of the key and you will decide warrants. {p.status === 'open' ? 'The custodians are still voting on it.' : 'The custodians have approved it.'}
+        </Note>
       ))}
-      <ErrorNote error={nominate.error} />
+      {seat && !accepted && <Note tone="warn" title={`Seat ${seat.seat} is waiting for you to accept it`} action={ctx.canSign ? <Btn sm kind="pri" onClick={() => { accept.setError(null); setOffer({ seat: seat.seat }); }}>Accept the seat</Btn> : signing}>You can vote once you have.</Note>}
+      <Sec title={seat ? 'Needs your vote' : 'Being voted on'}>
+        {voting.length ? voting.map((p) => {
+          const mine = seat && p.votes.find((v) => v.seat === seat.seat);
+          return (
+            <ProposalCard key={p.id} p={p} council={c}>
+              {mine ? <Note tone="ok" title={`You ${mine.approve ? 'approved' : 'rejected'} this`}>It is waiting for the other custodians.</Note>
+                : accepted && (ctx.canSign
+                  ? <div className="acts" data-tour="pvote"><Btn kind="pri" first="vote" onClick={() => { setNote(''); vote.setError(null); setAsk({ p, approve: true }); }}>Approve</Btn><Btn kind="dng" first="vote" onClick={() => { setNote(''); vote.setError(null); setAsk({ p, approve: false }); }}>Reject</Btn></div>
+                  : <Note tone="warn" title="Voting needs signing access" action={signing} />)}
+            </ProposalCard>
+          );
+        }) : <Empty icon="checkc" title="No proposals to vote on">Warrant Desk proposes changes to rules, seats and approved authorities. We email you when one opens.</Empty>}
+      </Sec>
+      {passed.length > 0 && <Sec title="Decided, not yet in effect" sub={wait}>{passed.map((p) => <ProposalCard key={p.id} p={p} council={c} />)}</Sec>}
+      <Sec title="Seats" sub={<>{c.phase === 'forming' ? 'The council is still being formed.' : c.phase === 'resharing' ? 'The key is being split again between the custodians.' : 'Any two can approve a warrant or a change.'} <Term k="council">What is the council?</Term></>}>
+        <Table cols={['Seat', 'Custodian', 'Independence', 'Status']} rows={c.seats.map((s) => ({ key: s.seat, cells: s.custodian ? [s.seat, <><b>{s.custodian.name}</b>{s.seat === seat?.seat && ' (you)'}</>, s.custodian.independent ? 'Independent' : 'Run by the operator', !s.custodian.accepted ? <Tag tone="warn">Has not accepted yet</Tag> : s.custodian.key_share ? <Tag tone="ok">Holds a key share</Tag> : <Tag tone="info">Waiting for its key share</Tag>] : [s.seat, 'Empty', '', ''] }))} />
+      </Sec>
+      {past.length > 0 && <Sec title="History"><Rows>{past.map((p) => { const st = proposalStage(p); return <Row key={p.id} icon="checkc" title={proposalTitle(p.action, names)} right={<Tag tone={st.tone}>{st.label}</Tag>}>Proposal #{p.id}, opened {date(p.createdAt)}. {p.votes.map((v) => `Custodian ${v.seat} ${v.approve ? 'approved' : 'rejected'}${v.note ? `: “${v.note}”` : ''}`).join('. ')}</Row>; })}</Rows></Sec>}
 
-      {c && (
-        <section className="card">
-          <div className="card-h"><div className="grow"><h3>Seats</h3><p>Any two accepted custodians can approve a warrant or a proposal.</p></div><Link className="btn sm ghost" to="/public/council">Public view <Icon name="arrow" size={13} /></Link></div>
-          <div className="card-b seat-grid">{c.seats.map((s) => <SeatCard key={s.seat} s={s} mine={s.seat === seat?.seat} />)}</div>
-          {!seat && <div className="card-f small muted">Your organization does not hold a seat. The operator seats custodians while the council forms; afterwards it takes a proposal.</div>}
-        </section>
+      {ask && (
+        <Dialog title={ask.approve ? 'Approve this change?' : 'Reject this change?'} onClose={() => setAsk(null)} busy={vote.busy} footer={<><Btn onClick={() => setAsk(null)} disabled={vote.busy}>Go back</Btn><Btn kind={ask.approve ? 'pri' : 'dng'} icon="finger" busy={vote.busy} onClick={() => vote.run()}>{ask.approve ? 'Approve' : 'Reject'}</Btn></>}>
+          <p><b>{proposalTitle(ask.p.action, names)}</b></p>
+          {proposalMeaning(ask.p.action, c.seats).map((m) => <p key={m}>{m}</p>)}
+          <AreaField label="Public note" optional max={200} value={note} onChange={setNote} />
+          <p className="fine">Your vote is public and cannot be changed.</p>
+          <ErrorNote error={vote.error} />
+        </Dialog>
       )}
-
-      <section className="card">
-        <div style={{ padding: '0 20px' }}>
-          <Tabs tabs={[['open', 'In progress', open.length], ['history', 'History', closed.length]]} value={tab} onChange={setTab} />
-        </div>
-        {tab === 'open' ? (
-          !open.length ? <Empty icon="checkCircle" title="No proposals in progress">The operator opens proposals to accredit authorities, change rules or replace custodians.</Empty> : (
-            <div className="rows">
-              {open.map((p) => {
-                const yes = p.votes.filter((v) => v.approve).length;
-                const mine = seat && p.votes.find((v) => v.seat === seat.seat);
-                return (
-                  <div key={p.id} className="proposal">
-                    <div className="between" style={{ alignItems: 'flex-start' }}>
-                      <div className="stack-s" style={{ gap: 2 }}>
-                        <span className="xs muted">Proposal #{p.id} · opened {ago(p.createdAt)}</span>
-                        <b style={{ fontSize: 15 }}>{proposalTitle(p.action, names)}</b>
-                      </div>
-                      <div className="row-s"><Quorum yes={yes} no={p.votes.length - yes} /><ProposalTag status={p.status} /></div>
-                    </div>
-                    {p.status === 'queued' && p.executableAt && <Note tone="info" icon="hourglass">Approved. The operator can execute it from {unixDateTime(p.executableAt)}.</Note>}
-                    {p.votes.length > 0 && (
-                      <ul className="vote-list">
-                        {p.votes.map((v) => (
-                          <li key={v.seat}><Tag tone={v.approve ? 'ok' : 'bad'} icon={v.approve ? 'check' : 'x'}>Seat {v.seat}</Tag><span className="small">{v.note ? `“${v.note}”` : <span className="muted">No note</span>}</span><span className="xs muted" title={dateTime(v.at)}>{ago(v.at)}</span></li>
-                        ))}
-                      </ul>
-                    )}
-                    <details><summary className="small">Exact on-chain action</summary><ActionDetail action={p.action} /></details>
-                    {p.status === 'open' && seat && !mine && (
-                      canVote ? (
-                        <div className="row">
-                          <input className="in grow" placeholder="Public note (optional)" value={notes[p.id] ?? ''} onChange={(e) => setNotes({ ...notes, [p.id]: e.target.value })} maxLength={200} />
-                          <button className="btn dng" onClick={() => vote.run(p, false)} disabled={vote.busy}><Icon name="x" size={15} />Reject</button>
-                          <button className="btn ok-solid" onClick={() => vote.run(p, true)} disabled={vote.busy}>{vote.busy ? <Spinner /> : <Icon name="check" size={15} />}Approve</button>
-                        </div>
-                      ) : <span className="small muted">You need signing access to your organization’s account to vote.</span>
-                    )}
-                    {mine && <span className="small muted">You voted to {mine.approve ? 'approve' : 'reject'}.</span>}
-                  </div>
-                );
-              })}
-              <div style={{ padding: '0 20px' }}><ErrorNote error={vote.error} /></div>
-            </div>
-          )
-        ) : !closed.length ? <Empty icon="inbox" title="No decided proposals yet" /> : (
-          <div className="scroll-x">
-            <table className="t">
-              <thead><tr><th>Proposal</th><th>Action</th><th>Custodians</th><th>Outcome</th><th className="right">Opened</th></tr></thead>
-              <tbody>
-                {closed.map((p) => {
-                  const yes = p.votes.filter((v) => v.approve).length;
-                  return (
-                    <tr key={p.id}>
-                      <th>#{p.id}</th>
-                      <td>{proposalTitle(p.action, names)}</td>
-                      <td><Quorum yes={yes} no={p.votes.length - yes} /></td>
-                      <td><ProposalTag status={p.status} /></td>
-                      <td className="right small muted nowrap" title={dateTime(p.createdAt)}>{ago(p.createdAt)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-    </div>
+      {offer && (
+        <Dialog title={`Accept seat ${offer.seat}?`} onClose={() => setOffer(null)} busy={accept.busy} footer={<><Btn onClick={() => setOffer(null)} disabled={accept.busy}>Not now</Btn><Btn kind="pri" icon="finger" busy={accept.busy} onClick={() => accept.run()}>Accept</Btn></>}>
+          <Checks items={[
+            ['ok', 'Your node will hold one key share', 'It must stay online to answer approved warrants.'],
+            ['ok', 'You will vote on warrants and rule changes', 'Every vote is public under your organization’s name.'],
+            ['warn', 'Leaving later takes a vote', `A seat change needs two of three custodians${delays.custodianChange ? ` and a ${plural(Math.round(delays.custodianChange / 86_400), 'day')} wait` : ''}.`],
+          ]} />
+          <ErrorNote error={accept.error} />
+        </Dialog>
+      )}
+    </>
   );
 }

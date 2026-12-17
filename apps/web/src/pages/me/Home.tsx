@@ -1,156 +1,115 @@
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
 import { type AccountRow, type Me, chain } from '../../lib/client';
-import { useCouncil, useMe, useMyWarrants } from '../../lib/queries';
-import { KIND_LABEL, homeOf, useAttention } from '../../lib/workspace';
-import { ago } from '../../lib/format';
-import { AccountLink, Banner, Icon, Loading, Tag, TxLink, WarrantTag } from '../../ui/kit';
-import { VerificationTag } from '../../ui/verify';
-import { WalletPanel } from '../../ui/WalletPanel';
-import { WsMark } from '../../ui/shell';
+import { plural, unixDate, periodOf } from '../../lib/format';
+import { useTiers } from '../../lib/limits';
+import { useMoney } from '../../lib/money';
+import { useMe, useMyWarrants } from '../../lib/queries';
+import { useSeen } from '../../lib/seen';
+import { KIND_LABEL as WS_LABEL, homeOf, useAttention, waitingIn } from '../../lib/workspace';
+import { Btn, Head, Note, Row, Rows, Sec, SetupList, Tag } from '../../ui/kit';
+import { Activity, HoldNote, MoneyDialogs, type MoneyDialog, MoneyLoading, MoneyPanel } from '../../ui/money';
 
-export function AccountStatus({ a }: { a: AccountRow | Me['accounts'][number] }) {
-  return a.status === 'deployed' ? <Tag tone="ok" icon="check">Live on Stellar</Tag> : a.status === 'pending' ? <Tag tone="warn" icon="clock">Deploying</Tag> : <Tag tone="bad" icon="x">Deployment failed</Tag>;
-}
-
-export function AccountCard({ a, title }: { a: AccountRow | Me['accounts'][number]; title: string }) {
+/** An authority is asking right now: what they want and where it stands. */
+function OpenRequests() {
+  const list = useMyWarrants().data?.warrants.filter((w) => w.status === 'pending' || w.status === 'approved') ?? [];
+  if (!list.length) return null;
+  const w = list[0];
+  const p = periodOf(w);
+  const yes = w.votes.filter((v) => v.approve).length;
+  const action = <Btn sm kind="pri" to="/access">{list.length === 1 ? 'See the request' : 'See the requests'}</Btn>;
+  if (list.length > 1) return <Note tone="warn" title={`${list.length} requests to see your records are open`} action={action}>The latest is warrant #{w.id} from {w.requesterName ?? 'an authority'}.</Note>;
   return (
-    <div className="card card-p stack-s">
-      <div className="between"><span className="lbl">{title}</span><AccountStatus a={a} /></div>
-      <AccountLink id={a.address} />
-      <p className="small muted">
-        {a.status === 'deployed' ? <>Smart account controlled by a passkey. Created in <TxLink tx={a.deploy_tx} />.</> : a.status === 'pending' ? 'Being created on Stellar. This takes a few seconds; the operator pays the fee.' : 'The operator retries automatically. If this persists, contact support.'}
-      </p>
-    </div>
+    <Note tone="warn" title="An authority asked to see your records" action={action}>
+      {w.requesterName ?? 'An authority'} filed warrant #{w.id} about your account for {p.from} to {p.to}. {w.status === 'approved'
+        ? `It is approved. They can open those payments${w.expiresAt ? ` until ${unixDate(w.expiresAt)}` : ''}.`
+        : `${yes ? 'One custodian has approved' : 'No custodian has approved it yet'}. Nothing has been opened.`}
+    </Note>
   );
 }
 
-const TONE_TILE = { warn: 'warn', info: 'info', bad: 'bad', brand: 'brand' } as const;
+function Account({ me, account }: { me: Me; account: AccountRow }) {
+  const canSign = me.passkeys.some((p) => p.credential_id === account.credential_id);
+  const m = useMoney(account, canSign);
+  const [open, show] = useState<MoneyDialog>(null);
+  const [seen, mark] = useSeen(me.user.id);
+  const tiers = useTiers();
+  const test = chain.network === 'testnet';
+  const verified = me.verification.status === 'approved';
+  const sent = Boolean(seen['did-send']) || Boolean(m.wallet?.history.some((h) => h.kind === 'sent'));
+  useEffect(() => {
+    if (sent && !seen['did-send']) mark('did-send');
+  }, [sent, seen, mark]);
+  const needed = m.on === true && sent;
+  const setup = !seen['hide-setup'] && m.on !== null && m.hold !== 'blocked' && m.hold !== 'other' && !(needed && verified);
+  const limit = tiers.verified ? `Raises the monthly limit for moving money in and out${tiers.open ? ` from ${tiers.open}` : ''} to ${tiers.verified} USDC each way.` : `Removes the monthly limit${tiers.open ? ` of ${tiers.open} USDC` : ''} on moving money in and out.`;
+  const waiting = m.hold === 'creating' || m.hold === 'failed' || m.hold === 'council';
+
+  return (
+    <>
+      {m.hold === 'other' ? <Note tone="warn" title="You can look, but not pay, from here" action={<Btn sm to="/signin?next=/home">Sign in again</Btn>}>The passkey for this account is not the one you signed in with. Sign in again and choose that passkey, or “use a phone”.</Note> : <HoldNote m={m} />}
+      <OpenRequests />
+      {(setup || waiting) && (
+        <SetupList
+          onHide={needed ? () => mark('hide-setup') : undefined}
+          items={[
+            { title: 'Create your account', body: account.status === 'deployed' ? 'Done. Your passkey opens it.' : 'It is being created on Stellar. Your passkey opens it.', done: account.status === 'deployed', waiting: true },
+            {
+              title: 'Turn on private payments', done: m.on === true, waiting,
+              body: `Lets people pay you${test ? ', and adds 10 test USDC so you can try sending. Your device asks for your passkey three times.' : '. Your device asks for your passkey.'}`,
+              action: !waiting && <Btn sm kind="pri" disabled={m.busy} onClick={() => show('turnon')}>Turn on</Btn>,
+            },
+            {
+              title: 'Send your first payment', done: sent, body: test ? 'Try a small amount. It is test money.' : 'Try a small amount first.',
+              action: m.on && !waiting && (m.wallet ? <Btn sm kind="pri" first="send" disabled={m.busy} onClick={() => show('send')}>Send</Btn> : !m.opening && <Btn sm disabled={m.busy} onClick={m.unlock}>Show balance first</Btn>),
+            },
+            { title: 'Verify your identity', done: verified, body: `Optional. ${limit} About 2 minutes with your passport or ID card.`, action: <Btn sm to="/verify">Verify</Btn> },
+          ]}
+        />
+      )}
+      {!waiting && m.on !== false || m.wallet || (m.pub ?? 0n) > 0n ? (
+        <>
+          <MoneyPanel m={m} show={show} verified={verified} verifyTo="/verify" />
+          <Activity m={m} show={show} />
+        </>
+      ) : waiting && (
+        <Sec title="Meanwhile">
+          <Rows><Row icon="globe" title="Read the public record" to="/public/log">See who has asked to look at records, and what was decided.</Row></Rows>
+        </Sec>
+      )}
+      <MoneyDialogs m={m} open={open} show={show} faucetTo="/faucet" />
+    </>
+  );
+}
 
 export default function Home() {
   const me = useMe().data!;
-  const council = useCouncil();
-  const mine = useMyWarrants();
-  const { items: attention, badges, pending, incomplete } = useAttention();
-  const items = attention.filter((i) => i.id !== 'verify');
+  const { items, badges, incomplete } = useAttention();
   const personal = me.accounts.find((a) => a.org_id === null);
-  const latest = mine.data?.warrants[0];
-  const orgCount = (id: string, kind: string) => (kind === 'operator' ? badges.operator ?? 0 : (badges[`review:${id}`] ?? 0) + (badges[`council:${id}`] ?? 0) + (badges[`collect:${id}`] ?? 0));
-
-  const canSign = personal ? me.passkeys.some((p) => p.credential_id === personal.credential_id) : false;
+  // Requests about this person's records have their own note above.
+  const tasks = items.filter((i) => i.id !== 'notices');
+  const [seen] = useSeen(me.user.id);
+  const first = me.user.name.split(/\s+/)[0];
 
   return (
-    <div className="desk-overview">
-      <header className="desk-overview-head">
-        <div>
-          <h1>Home</h1>
-          <p>Your confidential USDC. The balance is encrypted. Only you can read it, and an authority only with an approved warrant.</p>
-        </div>
-      </header>
-
-      {council.data && council.data.phase !== 'active' && (
-        <Banner
-          tone="info"
-          icon="users"
-          title={council.data.phase === 'forming' ? 'The custodian council is forming' : 'The custodians are refreshing their key shares'}
-          action={<Link className="btn sm sec" to="/public/council">View council</Link>}
-        >
-          {council.data.phase === 'forming'
-            ? 'Your balance can be opened once three custodians, two of them independent of the operator, have created the key together. Until then you can still look around.'
-            : 'Warrants can still be filed. Opening a record resumes when the new key shares are posted.'}
-        </Banner>
+    <>
+      <Head title={seen['did-send'] || Date.now() - Date.parse(me.user.created_at) > 86_400_000 ? `Hello, ${first}` : `Welcome, ${first}`} />
+      {personal ? <Account key={personal.address} me={me} account={personal} /> : <MoneyLoading />}
+      {(tasks.length > 0 || incomplete) && (
+        <Sec title="Needs you" sub="Here, or in an organization you belong to.">
+          {tasks.length > 0 && <Rows>{tasks.map((i) => <Row key={i.id} icon={i.icon} tone={i.tone} title={i.title} to={i.to} right={<span className="fine-i">{i.cta}</span>}>{i.org?.legal_name ?? 'Personal'}{i.detail && `. ${i.detail}`}</Row>)}</Rows>}
+          {incomplete && <p className="fine">Some of these could not be loaded. We will try again shortly.</p>}
+        </Sec>
       )}
-
-      {personal ? (
-        <WalletPanel account={personal} verification={me.verification} canSign={canSign} verifyLink="/verify" />
-      ) : (
-        <Loading what="Preparing your account" />
-      )}
-
-      {(items.length > 0 || pending || incomplete) && (
-        <section className="card desk-queue" aria-labelledby="desk-attention">
-          <div className="card-h">
-            <div className="grow"><h2 id="desk-attention">Needs you</h2><p>Things waiting on you, here or in an organization you belong to.</p></div>
-            {items.length > 0 && <span className="count warn">{items.length}</span>}
-          </div>
-          {items.length > 0 && (
-            <ul className="desk-task-list">
-              {items.map((i) => (
-                <li key={i.id}>
-                  <Link to={i.to} className="desk-task">
-                    <span className={`ic-tile sm ${TONE_TILE[i.tone]}`}><Icon name={i.icon} size={16} /></span>
-                    <span className="desk-task-copy">
-                      <strong>{i.title}</strong>
-                      <span>{i.org?.legal_name ?? 'Personal'}{i.detail && <> · {i.detail}</>}</span>
-                    </span>
-                    <span className="desk-task-action">{i.cta}<Icon name="chevron" size={15} /></span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-          {(pending || incomplete) && <p className="desk-queue-status" role="status">{pending ? 'Checking for more…' : 'Some of these could not be loaded.'}</p>}
-        </section>
-      )}
-
-      <section className="stack-s" aria-labelledby="how-it-works">
-        <div className="section-h"><h2 id="how-it-works">How this works</h2></div>
-        <div className="grid3">
-          <div className="card card-p stack-s">
-            <span className="ic-tile sm brand"><Icon name="download" size={15} /></span>
-            <b>1. Get USDC</b>
-            <p className="small muted">{chain.network === 'testnet' ? 'Take 10 test USDC a day. It is not real money. Or receive USDC at your deposit address.' : 'Receive USDC at your deposit address.'}</p>
-            {chain.network === 'testnet' && <Link className="row-s" to="/faucet" style={{ fontSize: 14 }}>Get test USDC <Icon name="arrow" size={14} /></Link>}
-          </div>
-          <div className="card card-p stack-s">
-            <span className="ic-tile sm"><Icon name="lock" size={15} /></span>
-            <b>2. Turn on private payments</b>
-            <p className="small muted">{chain.network === 'testnet' ? 'Confirm your passkey on this page. That publishes your key, so people can pay you, and adds 10 test USDC you can send.' : 'Confirm your passkey on this page. That publishes your key, so people can pay you before this account holds any USDC.'}</p>
-          </div>
-          <div className="card card-p stack-s">
-            <span className="ic-tile sm"><Icon name="scale" size={15} /></span>
-            <b>3. A warrant is the only way in</b>
-            <p className="small muted">An authority names one account and one period. Two of three custodians must agree. You are told, and it shows under My records.</p>
-            <Link className="row-s" to="/access" style={{ fontSize: 14 }}>My records <Icon name="arrow" size={14} /></Link>
-          </div>
-        </div>
-      </section>
-
-      <section className="card desk-status" aria-labelledby="desk-account">
-        <div className="card-h"><h2 id="desk-account">Your account</h2></div>
-        <div className="desk-status-item">
-          <div className="desk-status-label"><h3><Icon name="scan" size={16} /> Identity</h3><VerificationTag v={me.verification} /></div>
-          <p>{me.verification.status === 'approved' ? 'Verified. Your name is now fixed, and your monthly limit is higher.' : 'Optional until you want a higher monthly limit, or to act for a business. You can correct your name until then.'}</p>
-          <Link to="/verify">{me.verification.status === 'approved' ? 'View identity' : 'Verify identity'} <Icon name="arrow" size={14} /></Link>
-        </div>
-        <div className="desk-status-item">
-          <div className="desk-status-label"><h3><Icon name="eye" size={16} /> My records</h3>{mine.data && <Tag tone={mine.data.warrants.length ? 'warn' : 'mut'}>{mine.data.warrants.length} warrant{mine.data.warrants.length === 1 ? '' : 's'}</Tag>}</div>
-          {latest ? <p className="row-s">#{latest.id}{latest.requesterName && ` · ${latest.requesterName}`} <WarrantTag status={latest.status} /></p>
-            : <p>{mine.isError ? 'Could not load this.' : mine.isPending ? 'Checking…' : 'No authority has asked to see your account.'}</p>}
-          <Link to="/access">See who looked <Icon name="arrow" size={14} /></Link>
-        </div>
-      </section>
-
       {me.organizations.length > 0 && (
-        <section className="stack desk-orgs" aria-labelledby="desk-organizations">
-          <div className="section-h"><div><h2 id="desk-organizations">Organizations</h2><p>Open one for its own wallet, warrants, or reviews.</p></div></div>
-          <div className="desk-org-list">
+        <Sec title="Your organizations">
+          <Rows>
             {me.organizations.map((o) => {
-              const n = orgCount(o.id, o.kind);
-              return (
-                <Link key={o.id} to={homeOf({ kind: o.kind, org: o })} className="card card-p rowlink-block desk-org">
-                  <WsMark ws={o.kind} name={o.legal_name} />
-                  <span className="grow stack-xs" style={{ minWidth: 0 }}>
-                    <b className="ellipsis" style={{ fontWeight: 600 }}>{o.legal_name}</b>
-                    <span className="small muted">{KIND_LABEL[o.kind]} · {o.role}</span>
-                  </span>
-                  {n ? <span className="count warn">{n}</span> : <Icon name="chevron" size={16} color="var(--faint)" />}
-                </Link>
-              );
+              const n = waitingIn(badges, o);
+              return <Row key={o.id} icon="org" title={o.legal_name} to={homeOf({ kind: o.kind, org: o })} right={n ? <Tag tone="warn">{plural(n, 'thing')} waiting</Tag> : undefined}>{WS_LABEL[o.kind]}. You are {/^[aeiou]/.test(o.role) ? 'an' : 'a'} {o.role}</Row>;
             })}
-          </div>
-        </section>
+          </Rows>
+        </Sec>
       )}
-      <p className="xs faint">Signed in as {me.user.email} · joined {ago(me.user.created_at)}</p>
-    </div>
+    </>
   );
 }

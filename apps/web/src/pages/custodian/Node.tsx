@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/client';
+import { ago } from '../../lib/format';
 import { useOrg } from '../../lib/queries';
 import { useOrgContext } from '../../lib/useOrg';
-import { ago } from '../../lib/format';
-import { Banner, Copy, Empty, ErrorNote, Field, Icon, Loading, Note, PageHead, Spinner, Tag, VSteps, useAction } from '../../ui/kit';
+import { AccountLink, Btn, Empty, ErrorNote, Failed, Head, KV, Loading, Note, Sec, Term, Track, toast, useAction } from '../../ui/kit';
+import { NotFound } from '../../ui/shell';
 import { useSeat } from './common';
 
 interface NodeStatus {
@@ -22,106 +22,84 @@ export default function Node() {
   const ctx = useOrgContext();
   const qc = useQueryClient();
   const detail = useOrg(ctx?.org.id ?? '');
-  const { seat } = useSeat(ctx);
+  const { seat, council } = useSeat(ctx);
   const o = detail.data?.organization;
   const offer = detail.data?.offeredNode ?? null;
-  const [address, setAddress] = useState('');
-  const [url, setUrl] = useState('');
-  useEffect(() => {
-    if (!o) return;
-    setAddress(o.node_address || offer?.address || '');
-    setUrl(o.node_url || offer?.url || '');
-  }, [o, offer]);
-
   const status = useQuery({
     queryKey: ['node-status', o?.node_url],
     enabled: Boolean(o?.node_url),
     refetchInterval: 15_000,
-    retry: false,
+    retry: 1,
     queryFn: async () => {
       const r = await fetch(`${o!.node_url}/status`);
-      if (!r.ok) throw new Error(`the node answered ${r.status}`);
+      if (!r.ok) throw new Error(`The node answered with an error (${r.status})`);
       return (await r.json()) as NodeStatus;
     },
   });
-  const save = useAction(async () => {
-    await api(`/orgs/${ctx!.org.id}/node`, { address: address.trim(), url: url.trim() }, 'PUT');
+  const activate = useAction(async () => {
+    await api(`/orgs/${ctx!.org.id}/node`, { address: offer!.address, url: offer!.url }, 'PUT');
     await Promise.all([qc.invalidateQueries({ queryKey: ['org', ctx!.org.id] }), qc.invalidateQueries({ queryKey: ['council'] })]);
+    toast('Your node is linked to your organization');
   });
 
-  if (!ctx) return <Empty icon="lock" title="Not a member">You are not a member of this organization.</Empty>;
-  if (detail.isLoading) return <Loading />;
+  if (!ctx) return <NotFound />;
+  const head = <Head title="Node" sub={<>The computer that keeps {ctx.org.legal_name}’s <Term k="share">key share</Term> and answers approved warrants.</>} />;
+  if (detail.isPending) return <>{head}<Loading lines={5} /></>;
+  if (!o) return <>{head}<Failed what="Your node could not be loaded" retry={() => detail.refetch()} /></>;
+
+  const linked = Boolean(o.node_address && o.node_url);
+  if (!linked) {
+    if (!offer) return <>{head}<Empty icon="server" title="No node is free for you yet">Every prepared node is already in use. Ask Warrant Desk to prepare one for {ctx.org.legal_name}.</Empty></>;
+    return (
+      <>
+        {head}
+        <Empty icon="server" title="Your node is ready to switch on" action={ctx.isAdmin && <Btn kind="pri" busy={activate.busy} onClick={() => activate.run()}>{activate.busy ? 'Switching on…' : 'Switch on'}</Btn>}>Warrant Desk has already prepared it, for council seat {offer.seat}. Switching it on links it to {ctx.org.legal_name}. This can be done once.{!ctx.isAdmin && ' An owner or admin does this.'}</Empty>
+        <ErrorNote error={activate.error} />
+        <KV rows={[['Address', <AccountLink id={offer.address} />], ['Web address', <code>{offer.url}</code>]]} />
+      </>
+    );
+  }
+
   const s = status.data;
-  const seatNodeMismatch = seat && o?.node_address && seat.custodian?.node !== o.node_address;
-  const addrOk = /^G[A-Z2-7]{55}$/.test(address.trim());
-  const urlOk = /^https?:\/\/\S+$/.test(url.trim());
-  const dirty = address.trim() !== (o?.node_address ?? '') || url.trim() !== (o?.node_url ?? '');
-  const registered = Boolean(o?.node_address && o?.node_url);
-  const nodeSeat = detail.data?.nodeSeat ?? offer?.seat ?? null;
-  const online = Boolean(s) && !status.isError;
+  const down = status.isError;
+  const c = council.data;
+  const mismatch = seat?.custodian && seat.custodian.node !== o.node_address;
+  const version = s?.share?.epoch;
+  const behind = Boolean(s && c?.phase === 'active' && seat && version !== c.epoch);
+  const again = <Btn sm busy={status.isFetching} onClick={() => status.refetch()}>Check again</Btn>;
+  const top = mismatch ? <Note tone="bad" title="Your seat is linked to a different node">The public record has another node for seat {seat.seat}, so this one cannot act for you. Contact Warrant Desk. It takes a custodian vote to change it.</Note>
+    : down ? <Note tone="bad" title="We can’t reach your node" action={again}>Approved warrants can still be opened with the other two custodians, but if one more goes offline, none can. Ask whoever runs the machine to check that it is on and reachable from the internet. If it works for others, check this browser’s connection.</Note>
+      : !s ? <Loading lines={2} />
+        : !seat ? <Note tone="info" title="Switched on. Waiting for a seat">{c?.phase === 'forming' ? 'Warrant Desk gives your organization its seat next. Nothing for you to do.' : 'A seat change takes a vote by the current custodians. Nothing for you to do.'}</Note>
+          : c?.phase === 'forming' ? <Note tone="info" title="Switched on. Waiting for the other custodians">The key is created automatically once all three seats are filled. Nothing for you to do.</Note>
+            : c?.phase === 'resharing' ? <Note tone="info" title="Your node is getting its new key share">This is automatic. Keep it online until it is done.</Note>
+              : behind ? <Note tone="warn" title="Your node has an old key version" action={again}>{version ? `It is on version ${version} and the council is on version ${c?.epoch}` : 'It has no key share yet'}, so it cannot answer warrants. It normally catches up by itself within a few minutes. If it does not, restart it.</Note>
+                : <Note tone="ok" title="Your node is working">It is online and holds the current key share.{s.index.syncedAt ? ` Last read Stellar ${ago(s.index.syncedAt)}.` : ''}</Note>;
 
   return (
-    <div className="stack-l">
-      <PageHead
-        title="Node"
-        sub="Your node holds your share of the auditor key. Activate the node prepared for you. Once the operator seats this organization, the node joins the council on its own."
-        meta={!o?.node_url ? <Tag tone="mut">Not activated</Tag> : status.isError ? <Tag tone="bad" icon="xCircle">Unreachable</Tag> : s ? <Tag tone="ok" icon="checkCircle">Online</Tag> : <Tag tone="mut">Checking…</Tag>}
-      />
-
-      {seatNodeMismatch && <Banner tone="bad" icon="alert" title="Your seat records a different node">The registry has node {seat!.custodian!.node} for seat {seat!.seat}. The address below is not it, so this node cannot act for your seat.</Banner>}
-      {o?.node_url && status.isError && <Banner tone="bad" icon="server" title="The node does not answer">{String((status.error as Error)?.message ?? 'Unknown error')}. Check that it runs and that {o.node_url}/status is reachable over HTTPS.</Banner>}
-
-      {online && s && (
-        <section className="card">
-          <div className="card-h"><div className="grow"><h3>Live status</h3><p>Refreshed every 15 seconds from {o?.node_url}</p></div></div>
-          <div className="card-b health">
-            <div><span className="k"><Icon name="key" size={14} />Key share</span><span className="v">{s.share ? `Epoch ${s.share.epoch}` : 'None yet'}</span><span className="xs muted mono">{s.share ? `${s.share.publicShare.slice(0, 18)}…` : 'Waits for key generation'}</span></div>
-            <div><span className="k"><Icon name="activity" size={14} />Key generation</span><span className="v">{s.pending ? (s.pending.posted ? 'Share posted' : 'In progress') : 'Idle'}</span><span className="xs muted">{s.pending ? `Round ${s.pending.round}` : s.round ? `Last round ${s.round}` : 'No round yet'}</span></div>
-            <div><span className="k"><Icon name="layers" size={14} />Indexed events</span><span className="v">{s.index.events.toLocaleString()}</span><span className="xs muted">Ledger {s.index.ledger.toLocaleString()}{s.index.syncedAt ? ` · synced ${ago(s.index.syncedAt)}` : ''}</span></div>
-            <div><span className="k"><Icon name="docCheck" size={14} />Disclosures made</span><span className="v">{s.disclosures}</span><span className="xs muted">Partial decryptions for approved warrants</span></div>
-          </div>
-          <div className="card-f row-s">Seat {s.seat} · node <span className="mono">{s.node.slice(0, 6)}…{s.node.slice(-6)}</span><Copy value={s.node} /></div>
-        </section>
+    <>
+      {head}
+      <div data-tour="nodestat">{top}</div>
+      {(!seat || !version) && (
+        <Track steps={[
+          { title: 'Switch on your node', detail: 'Done', state: 'done' },
+          { title: 'Take a seat', detail: seat ? `Seat ${seat.seat}` : 'No action for you', state: seat ? 'done' : 'now' },
+          { title: 'Get your key share', detail: version ? 'Done' : 'Automatic', state: version ? 'done' : seat ? 'now' : 'todo' },
+        ]} />
       )}
-
-      <div className="split">
-        <section className="card">
-          <div className="card-h"><div className="grow"><h3>{registered ? 'Active node' : 'Your node'}</h3><p>{registered ? 'The operator can seat your organization with this node.' : 'These details are already filled in. Activate the node to claim it.'}</p></div></div>
-          <form
-            className="card-b stack"
-            onSubmit={(e) => {
-              e.preventDefault();
-              save.run();
-            }}
-          >
-            {nodeSeat && <Note tone="info">This node acts for council seat {nodeSeat}. After you activate it, the operator seats this organization in seat {nodeSeat}. That seat is live immediately.</Note>}
-            <Field label="Node address" htmlFor="node-addr">
-              <input id="node-addr" className="in mono" value={address} readOnly placeholder="Waiting for a node" spellCheck={false} />
-            </Field>
-            <Field label="Public URL" htmlFor="node-url">
-              <input id="node-url" className="in" value={url} readOnly placeholder="Waiting for a node" />
-            </Field>
-            {!offer && !registered && <Note tone="warn">Every prepared node is already activated. Ask the operator before another custodian can join.</Note>}
-            {ctx.isAdmin && !registered ? (
-              <div className="row-s"><button className="btn pri" disabled={save.busy || !addrOk || !urlOk || !dirty}>{save.busy && <Spinner />}{save.busy ? 'Activating…' : 'Activate node'}</button></div>
-            ) : !ctx.isAdmin && !registered ? <Note tone="mut">Only an owner or admin can activate the node.</Note> : null}
-            <ErrorNote error={save.error} />
-          </form>
-        </section>
-
-        <aside className="card">
-          <div className="card-h"><h3>Set up</h3></div>
-          <div className="card-b">
-            <VSteps
-              steps={[
-                { title: 'Activate your node', state: registered ? 'done' : 'now', body: 'Claims the node prepared for this organization.' },
-                { title: 'Get seated', state: seat ? 'done' : registered ? 'now' : 'todo', body: seat ? `Seat ${seat.seat} is live. Nothing further to accept.` : 'The operator seats this organization. The seat is live immediately.' },
-                { title: 'Join key generation', state: s?.share ? 'done' : seat ? 'now' : 'todo', body: 'Automatic once all three seats are filled.' },
-              ]}
-            />
-          </div>
-        </aside>
-      </div>
-    </div>
+      <Sec title="Readings" sub="For whoever looks after the machine. Refreshed every 15 seconds.">
+        <KV rows={[
+          ['Address', <AccountLink id={o.node_address!} />],
+          ['Web address', <code>{o.node_url}</code>],
+          detail.data?.nodeSeat ? ['Prepared for seat', detail.data.nodeSeat] : null,
+          s ? [<Term k="version">Key version</Term>, `${version ?? 'None yet'}${c?.phase === 'active' && version !== c.epoch ? `, council is on ${c.epoch}` : ''}`] : null,
+          s?.share ? ['Key share, public half', <code title={s.share.publicShare}>{s.share.publicShare.slice(0, 24)}…</code>] : null,
+          s ? ['Making a new share', s.pending ? `${s.pending.posted ? 'Sent, waiting for the others' : 'In progress'}, round ${s.pending.round}` : s.round ? `No. Last round ${s.round}` : 'No'] : null,
+          s ? ['Stellar events read', `${s.index.events.toLocaleString('en-GB')}, up to ledger ${s.index.ledger.toLocaleString('en-GB')}`] : null,
+          s ? ['Warrants answered', s.disclosures] : null,
+          down ? ['Last error', String((status.error as Error)?.message ?? status.error)] : null,
+        ]} />
+      </Sec>
+    </>
   );
 }

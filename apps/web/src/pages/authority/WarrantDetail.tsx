@@ -1,68 +1,37 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { type Statement, collect, statementCsv } from '../../lib/disclosure';
-import { revealSubject, withdrawWarrant } from '../../lib/registry';
-import { type Warrant, useCouncil, useWarrants } from '../../lib/queries';
-import { useOrgContext } from '../../lib/useOrg';
-import { short, unixDate, unixDateTime, usdc } from '../../lib/format';
-import { Banner, Dialog, Empty, ErrorNote, Field, Icon, Loading, Note, PageHead, Spinner, Tag, TxLink, WarrantTag, useAction } from '../../ui/kit';
-import { Instrument, SeatDecisions, WarrantLifecycle, WarrantTimeline } from '../../ui/warrant';
+import { StrKey } from '@stellar/stellar-sdk';
 import { api } from '../../lib/client';
+import { OPEN, type Statement, collect, statementCsv } from '../../lib/disclosure';
+import { plural, unixDate, unixDateTime, usdc, usdcPlain } from '../../lib/format';
+import { type Warrant, useCouncil, useWarrants } from '../../lib/queries';
+import { revealSubject, withdrawWarrant } from '../../lib/registry';
+import { useOrgContext } from '../../lib/useOrg';
+import { Addr, Btn, Dialog, Empty, ErrorNote, Failed, Flow, Head, Loading, Note, Sec, Table, Term, TextField, TxLink, WarrantTag, download, onSubmit, toast, useAction } from '../../ui/kit';
+import { NotFound } from '../../ui/shell';
+import { Decisions, OnRecord, WarrantPaper, WarrantTrack } from '../../ui/warrant';
 
-function StatementView({ s }: { s: Statement }) {
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([statementCsv(s)], { type: 'text/csv' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `warrant-${s.warrant}-statement.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-  const totalIn = s.lines.filter((l) => l.kind === 'received').reduce((t, l) => t + l.amount, 0n);
-  const totalOut = s.lines.filter((l) => l.kind !== 'received').reduce((t, l) => t + l.amount, 0n);
+const KIND = { received: 'Received', sent: 'Sent', withdrawn: 'Withdrew' } as const;
+
+function Records({ s }: { s: Statement }) {
+  const sum = (inn: boolean) => s.lines.filter((l) => (l.kind === 'received') === inn).reduce((t, l) => t + l.amount, 0n);
   return (
-    <section className="card">
-      <div className="card-h">
-        <div className="grow">
-          <h3 className="row-s"><Icon name="unlock" size={16} color="var(--brand)" />Disclosed statement</h3>
-          <p>{s.lines.length} transactions · {unixDate(s.from)} – {unixDate(s.to)} · verified with custodians {s.seats.join(' and ')}</p>
-        </div>
-        <button className="btn sm sec" onClick={download}><Icon name="download" size={14} />Export CSV</button>
-      </div>
-      {s.lines.length > 0 && (
-        <div className="stats" style={{ border: 0, borderBottom: '1px solid var(--line)', borderRadius: 0, boxShadow: 'none' }}>
-          <div className="stat"><span className="k">Received</span><span className="v" style={{ fontSize: 20 }}>{usdc(totalIn)}</span></div>
-          <div className="stat"><span className="k">Sent and withdrawn</span><span className="v" style={{ fontSize: 20 }}>{usdc(totalOut)}</span></div>
-          <div className="stat"><span className="k">Transactions</span><span className="v" style={{ fontSize: 20 }}>{s.lines.length}</span></div>
-        </div>
+    <Sec title="Records for this period" right={<Btn sm icon="down" onClick={() => download(`warrant-${s.warrant}-records.csv`, statementCsv(s))}>Save as CSV</Btn>}>
+      {!s.lines.length ? <Empty icon="doc" title="No payments in this period">The account sent, received and withdrew nothing between these dates.</Empty> : (
+        <>
+          <p className="sumline"><b>{usdc(sum(true))}</b> received · <b>{usdc(sum(false))}</b> sent and withdrawn · <b>{plural(s.lines.length, 'payment')}</b></p>
+          <Table
+            cols={['When', 'What', 'Other account', 'Proof', 'n:Amount', 'n:Balance after']}
+            rows={s.lines.map((l) => ({
+              key: l.id,
+              cells: [unixDateTime(l.at), KIND[l.kind], l.counterparty ? <Addr id={l.counterparty} /> : 'Left the private balance', <TxLink tx={l.tx} />, `${l.kind === 'received' ? '+' : '−'}${usdcPlain(l.amount)}`, l.balanceAfter === undefined ? <span className="fine-i">Not shown by this payment</span> : usdcPlain(l.balanceAfter)],
+            }))}
+            foot="Each amount was checked against the encrypted payment on Stellar. Records stay in this browser tab and are not sent to Warrant Desk."
+          />
+        </>
       )}
-      {!s.lines.length ? (
-        <Empty icon="doc" title="No transactions in scope">The account made no transfers or withdrawals in this period.</Empty>
-      ) : (
-        <div className="scroll-x">
-          <table className="t">
-            <thead><tr><th>Time</th><th>Kind</th><th>Counterparty</th><th className="right">Amount</th><th className="right">Balance after</th><th>Transaction</th></tr></thead>
-            <tbody>
-              {s.lines.map((l) => (
-                <tr key={l.id}>
-                  <td className="small nowrap">{unixDateTime(l.at)}</td>
-                  <td><Tag tone={l.kind === 'received' ? 'ok' : l.kind === 'sent' ? 'info' : 'mut'}>{l.kind}</Tag></td>
-                  <td className="mono">{l.counterparty ? short(l.counterparty, 4, 4) : '—'}</td>
-                  <td className="right num" style={{ color: 'var(--text)', fontWeight: 500 }}>{l.kind === 'received' ? '' : '−'}{usdc(l.amount)}</td>
-                  <td className="right num">{l.balanceAfter === undefined ? '—' : usdc(l.balanceAfter)}</td>
-                  <td><TxLink tx={l.tx} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <div className="card-f">
-        Every amount was opened with two custodians’ verified proofs and checked against the commitment in its transaction. Scope{' '}
-        <span className="mono">{s.scopeHash.slice(0, 24)}…</span> matches both custodians’ on-chain attestations.
-      </div>
-    </section>
+    </Sec>
   );
 }
 
@@ -73,9 +42,10 @@ export default function WarrantDetail() {
   const warrants = useWarrants();
   const council = useCouncil();
   const [subject, setSubject] = useState('');
+  const [bad, setBad] = useState('');
   const [steps, setSteps] = useState<string[]>([]);
-  const [statement, setStatement] = useState<Statement | null>(null);
-  const [confirmWithdraw, setConfirmWithdraw] = useState(false);
+  const [records, setRecords] = useState<Statement | null>(null);
+  const [dialog, setDialog] = useState<'withdraw' | 'tell' | null>(null);
   const w = warrants.data?.warrants.find((x) => x.id === Number(id));
 
   const refresh = async () => {
@@ -83,121 +53,103 @@ export default function WarrantDetail() {
     qc.setQueryData(['warrants'], r);
     return r.warrants.find((x) => x.id === Number(id));
   };
+  const typed = subject.trim();
+  const isAddress = StrKey.isValidContract(typed) || StrKey.isValidEd25519PublicKey(typed);
+  const hidden = Boolean(w?.subject.sealed && !w.revealed);
   const open = useAction(async () => {
     setSteps([]);
-    setStatement(await collect(ctx!.account!, w!, council.data!, w!.subject.named ?? w!.revealed ?? subject.trim(), refresh, (s) => setSteps((p) => [...p, s])));
+    setRecords(await collect(ctx!.account!, w!, council.data!, w!.subject.named ?? w!.revealed ?? typed, refresh, (s) => setSteps((p) => [...p, s])));
     await refresh();
+    setSteps([]);
   });
+  const start = () => {
+    if (hidden && !isAddress) return setBad('Enter the complete address: 56 characters, starting with C or G.');
+    setBad('');
+    void open.run();
+  };
   const withdraw = useAction(async () => {
     await withdrawWarrant(ctx!.account!, w!.id);
     await refresh();
-    setConfirmWithdraw(false);
+    setDialog(null);
+    toast(`Warrant #${w!.id} was withdrawn`);
   });
-  const reveal = useAction(async () => {
-    await revealSubject(ctx!.account!, w!.id, subject.trim(), w!.docHash);
+  const tell = useAction(async () => {
+    await revealSubject(ctx!.account!, w!.id, typed, w!.docHash);
     await refresh();
+    setDialog(null);
+    toast('The account holder is being told');
   });
 
-  if (!ctx) return <Empty icon="lock" title="Not a member">You are not a member of this organization.</Empty>;
-  if (warrants.isLoading || council.isLoading) return <Loading />;
-  if (!w) return <Empty icon="doc" title={`Warrant #${id} is not on the log`} />;
+  if (!ctx) return <NotFound />;
+  const back: [string, string] = ['Warrants', `/org/${ctx.org.id}/warrants`];
+  if (warrants.isPending || council.isPending) return <><Head title="Warrant" back={back} /><Loading lines={7} big /></>;
+  if (!warrants.data || !council.data) return <><Head title="Warrant" back={back} /><Failed what="This warrant could not be loaded" retry={() => { void warrants.refetch(); void council.refetch(); }} /></>;
+  if (!w) return <><Head title="Warrant" back={back} /><Empty icon="doc" title={`There is no warrant #${id}`} action={<Btn to={back[1]}>Back to warrants</Btn>}>Check the number. A warrant filed in the last minute may take a moment to appear.</Empty></>;
+
   const ours = w.requester === ctx.account?.address;
-  const needsSubject = Boolean(w.subject.sealed && !w.revealed);
-  const canCollect = (w.status === 'approved' || w.status === 'disclosed') && ours && ctx.canSign;
+  const act = ours && ctx.canSign;
+  const openable = w.status === 'approved' || w.status === 'disclosed';
+  const yes = w.votes.filter((v) => v.approve).length;
+  const again = <Btn sm to={`${back[1]}/new`}>File a new warrant</Btn>;
+  const addressField = (help: string) => <TextField label="Account address" mono placeholder="C…" value={subject} onChange={(v) => { setSubject(v); setBad(''); }} error={bad || undefined} help={help} />;
+
+  const next = !ours ? <Note title="Another authority filed this">You can read this warrant, as anyone can, but not act on it.</Note>
+    : !ctx.canSign ? <Note tone="warn" title="You can look, but not act" action={<Btn sm to={`/org/${ctx.org.id}?tab=signing`}>See who can sign</Btn>}>You need signing access. Records can only be opened with the passkey of the officer who filed.</Note>
+      : records ? <Note tone="ok" title="The records are open below">They close when you leave this page. You can open them again at any time.</Note>
+        : openable ? (
+          <section className="next" data-tour="open">
+            <h2>{w.status === 'approved' ? 'Open the records' : 'Open the records again'}</h2>
+            <p>{w.status === 'approved' && w.expiresAt && <>You have until <b>{unixDateTime(w.expiresAt)}</b>. </>}Two custodians each send part of what is needed, and your browser puts it together. Warrant Desk never sees the result. Only the officer who filed can do this, with the same passkey.</p>
+            {hidden && !open.busy && addressField('The public record hides this account, so the network needs you to say which one you mean. It is checked against the fingerprint you published.')}
+            {open.busy || open.error != null ? <Flow steps={steps} plan={[OPEN.key, OPEN.check, OPEN.join]} error={open.error} /> : null}
+            {!open.busy && <div className="acts"><Btn kind="pri" icon="finger" first="open" onClick={start}>{open.error ? 'Try again' : 'Open records'}</Btn></div>}
+          </section>
+        ) : w.status === 'pending' ? (
+          <section className="next"><h2>Waiting for {yes ? 'one more approval' : 'two approvals'}</h2><p>Nothing for you to do. Make sure all three custodians have your signed document.</p><div className="acts"><Btn onClick={() => setDialog('withdraw')}>Withdraw this warrant</Btn></div></section>
+        ) : w.status === 'rejected' ? <Note tone="bad" title="Two custodians refused" action={again}>Nothing was opened. Their notes are below. If you can address them, file a new warrant.</Note>
+          : w.status === 'expired' ? <Note tone="warn" title="The approval ran out" action={again}>The records were not opened in time. To ask again, file a new warrant.</Note>
+            : <Note title="You withdrew this warrant" action={again}>Nothing was opened. It stays on the public record.</Note>;
 
   return (
-    <div className="stack-l">
-      <PageHead
-        crumb={<Link className="crumb" to={`/org/${ctx.org.id}/warrants`}><Icon name="back" size={14} />Warrants</Link>}
-        title={`Warrant #${w.id}`}
-        meta={<WarrantTag status={w.status} />}
-        sub={w.reference}
-        actions={ours && ctx.canSign && w.status === 'pending' ? <button className="btn dng" onClick={() => setConfirmWithdraw(true)}><Icon name="back" size={15} />Withdraw</button> : undefined}
-      />
-
-      <section className="card card-p"><WarrantLifecycle w={w} /></section>
-
-      {!ours && <Banner tone="warn" icon="alert" title="Not filed by your authority">You can read this warrant, as anyone can, but not act on it.</Banner>}
-      {ours && !ctx.canSign && <Banner tone="warn" icon="key" title="You can’t sign for your authority yet">The officer who created the authority’s account can give you access on the organization page. A disclosure opens only with the passkey of the officer who filed the warrant.</Banner>}
-
-      {canCollect && (
-        <section className="card" style={{ borderColor: 'var(--brand-200)', boxShadow: '0 0 0 3px var(--brand-50)' }}>
-          <div className="card-b stack">
-            <div className="between">
-              <div className="row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
-                <span className="ic-tile brand"><Icon name="key" size={18} /></span>
-                <div className="stack-xs">
-                  <b>{w.status === 'approved' ? 'Collect the disclosure' : 'Open the disclosure again'}</b>
-                  <span className="small muted">
-                    {w.status === 'approved' && w.expiresAt ? <>Usable until <b>{unixDateTime(w.expiresAt)}</b>. </> : ''}
-                    Your browser asks two custodian nodes, verifies their proofs and opens the amounts. Nothing passes through the operator.
-                  </span>
-                </div>
-              </div>
-              <button className="btn pri" onClick={() => open.run()} disabled={open.busy || (needsSubject && !subject.trim())}>
-                {open.busy ? <Spinner /> : <Icon name="unlock" size={16} />} {open.busy ? 'Working…' : 'Collect and open'}
-              </button>
-            </div>
-            {needsSubject && (
-              <Field label="Account under seal" htmlFor="sealed-subject" help="Needed to collect. It is checked against the commitment published at filing.">
-                <input id="sealed-subject" className="in mono" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="C… or G…" />
-              </Field>
-            )}
-            {steps.length > 0 && (
-              <ul className="progress-list">
-                {steps.map((s, i) => {
-                  const done = i < steps.length - 1 || Boolean(statement);
-                  return <li key={i}>{done ? <Icon name="checkCircle" size={15} color="var(--ok)" /> : <Spinner />} {s}</li>;
-                })}
-              </ul>
-            )}
-            <ErrorNote error={open.error} />
-          </div>
-        </section>
-      )}
-
-      {ours && ctx.canSign && needsSubject && w.status !== 'withdrawn' && (
-        <section className="card card-p stack-s">
-          <div className="row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
-            <span className="ic-tile dark"><Icon name="lock" size={17} /></span>
-            <div className="stack-xs grow">
-              <b>Unseal early</b>
-              <span className="small muted">Publishes the account and notifies its holder. Do this as soon as secrecy is no longer needed; it happens anyway on {unixDate(w.embargoUntil)}.</span>
-            </div>
-          </div>
-          {!canCollect && (
-            <Field label="Account under seal" htmlFor="sealed-subject-2">
-              <input id="sealed-subject-2" className="in mono" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="C… or G…" />
-            </Field>
-          )}
-          <div><button className="btn sec" onClick={() => reveal.run()} disabled={reveal.busy || !subject.trim()}>{reveal.busy ? 'Unsealing…' : 'Unseal now'}</button></div>
-          <ErrorNote error={reveal.error} />
-        </section>
-      )}
-
-      {statement && <StatementView s={statement} />}
-
+    <>
+      <Head title={`Warrant #${w.id}`} sub={w.reference} actions={<WarrantTag status={w.status} />} back={back} />
+      <WarrantTrack w={w} />
+      {next}
+      {records && <Records s={records} />}
       <div className="split">
-        <Instrument w={w} />
-        <div className="stack">
-          <SeatDecisions w={w} council={council.data} />
-          <WarrantTimeline w={w} council={council.data} />
+        <WarrantPaper w={w} />
+        <div>
+          <Sec title="What each custodian decided"><Decisions w={w} council={council.data} /></Sec>
+          {act && hidden && w.status !== 'withdrawn' && (
+            <Sec title="The account holder has not been told">
+              <p>Notice is due on <b>{unixDate(w.embargoUntil)}</b>. {w.status === 'disclosed'
+                ? 'The custodians’ nodes tell them on that date.'
+                : 'Once the records have been opened, the custodians’ nodes tell them on that date. If the records are never opened, you have to do it from here.'} If secrecy is no longer needed, tell them now.</p>
+              <Btn onClick={() => { setBad(''); tell.setError(null); setDialog('tell'); }}>Tell the holder now</Btn>
+            </Sec>
+          )}
         </div>
       </div>
+      <OnRecord w={w} council={council.data} />
 
-      {confirmWithdraw && (
-        <Dialog
-          title={`Withdraw warrant #${w.id}?`}
-          sub="The withdrawal is published on the transparency log and cannot be undone. Nothing will be disclosed."
-          icon="alert"
-          tone="bad"
-          onClose={() => setConfirmWithdraw(false)}
-          footer={<><button className="btn sec" onClick={() => setConfirmWithdraw(false)}>Keep it</button><button className="btn dng-solid" onClick={() => withdraw.run()} disabled={withdraw.busy}>{withdraw.busy ? 'Withdrawing…' : 'Withdraw warrant'}</button></>}
-        >
-          <Note tone="mut">You confirm with your passkey. To ask again later, file a new warrant.</Note>
+      {dialog === 'withdraw' && (
+        <Dialog title={`Withdraw warrant #${w.id}?`} onClose={() => setDialog(null)} busy={withdraw.busy} footer={<><Btn onClick={() => setDialog(null)} disabled={withdraw.busy}>Keep it</Btn><Btn kind="dng" icon="finger" busy={withdraw.busy} onClick={() => withdraw.run()}>Withdraw</Btn></>}>
+          <p>The custodians stop deciding and nothing is opened. The warrant and its withdrawal stay on the public record.</p>
+          <Note tone="warn" title="This can’t be undone">To ask again you would file a new warrant.</Note>
           <ErrorNote error={withdraw.error} />
         </Dialog>
       )}
-    </div>
+      {dialog === 'tell' && (
+        <Dialog title="Tell the account holder now?" onClose={() => setDialog(null)} busy={tell.busy} footer={<><Btn onClick={() => setDialog(null)} disabled={tell.busy}>Keep waiting</Btn><Btn kind="pri" icon="finger" submit="tell" busy={tell.busy}>Tell them now</Btn></>}>
+          <p>The account address is added to the public record and the holder is emailed. This does not change whether the records can be opened.</p>
+          <Note tone="warn" title="This can’t be undone">The account cannot be hidden again.</Note>
+          <form id="tell" onSubmit={onSubmit(() => { if (isAddress) void tell.run(); else setBad('Enter the complete address: 56 characters, starting with C or G.'); })}>
+            {addressField('The network checks it against the fingerprint you published. Use the same passkey that filed the warrant.')}
+          </form>
+          <ErrorNote error={tell.error} />
+        </Dialog>
+      )}
+      {hidden && <p className="fine"><Term k="delay">Why is the account hidden?</Term></p>}
+    </>
   );
 }

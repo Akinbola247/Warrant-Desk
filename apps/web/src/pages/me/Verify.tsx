@@ -1,84 +1,69 @@
+import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/client';
+import { countryName } from '../../lib/countries';
+import { date } from '../../lib/format';
+import { useTiers } from '../../lib/limits';
 import { useMe } from '../../lib/queries';
-import { Banner, Icon, Note, PageHead, VSteps } from '../../ui/kit';
-import { LegalNameEditor, SelfStart, VerificationSummary, VerificationTag, useSelfReturn } from '../../ui/verify';
+import { Btn, ErrorNote, Head, KV, Note, TxLink } from '../../ui/kit';
+import { LegalNameDialog, useSelfReturn, useSelfStart } from '../../ui/verify';
+
+const Facts = () => (
+  <div className="two">
+    <div><h3>What gets checked</h3><ul className="dots-l"><li>You are 18 or over</li><li>You are not on a sanctions list</li><li>The country that issued your document</li></ul></div>
+    <div><h3>What we never receive</h3><ul className="dots-l"><li>Your name from the document</li><li>Your document number</li><li>Your date of birth or photo</li></ul></div>
+  </div>
+);
 
 export default function Verify() {
   const me = useMe().data!;
   const qc = useQueryClient();
-  const v = me.verification;
-  const verified = v.status === 'approved';
   const [params] = useSearchParams();
   const result = params.get('result');
+  const v = me.verification;
   const checking = useSelfReturn(result, v);
-  const personal = me.accounts.find((a) => a.org_id === null);
-  const approved = v.status === 'approved';
-  const recorded = Boolean(v.onchain_tx);
-  const started = v.status !== 'not_started';
-  const stop = v.status === 'rejected';
+  const start = useSelfStart();
+  const tiers = useTiers();
+  const [renaming, setRenaming] = useState(false);
+  const verified = v.status === 'approved';
+  const fresh = !checking && (v.status === 'not_started' || v.status === 'retry');
+  const limit = tiers.verified ? `You can move up to ${tiers.verified} USDC in and out each month${tiers.open ? `, instead of ${tiers.open}` : ''}.` : `There is no monthly limit on moving money in or out${tiers.open ? `, instead of ${tiers.open} USDC each way` : ''}.`;
+  const cancelled = result === 'failed' && fresh && !v.reason;
 
   return (
-    <div className="stack-l">
-      <PageHead
-        title="Identity verification"
-        meta={<VerificationTag v={v} />}
-        sub="Until you verify, you can add and withdraw 500 USDC each way a month. Self raises that limit: your phone reads the chip in your passport or ID card and proves the checks in zero knowledge. Only the result is recorded on-chain."
-      />
-      {checking && <Banner tone="info" icon="hourglass" title="Self is confirming your result">This usually takes a few seconds. This page updates on its own.</Banner>}
-      {!checking && result === 'failed' && !approved && !v.reason && <Banner tone="warn" icon="alert" title="The verification was not completed">You can try again whenever you are ready.</Banner>}
-      {v.status === 'on_hold' && <Banner tone="warn" icon="clock" title="On hold">The operator is looking at your verification and will contact you by email.</Banner>}
-
-      <div className="split">
-        <section className="card">
-          <div className="card-h"><div className="grow"><h3>{approved ? 'You are verified' : 'Verify with Self'}</h3><p>{approved ? 'Nothing more to do.' : 'About two minutes, with your phone and your passport or ID card.'}</p></div></div>
-          <div className="card-b stack">
-            <div className="stack-s">
-              <span className="lbl">Legal name</span>
-              <LegalNameEditor
-                id="personal-name"
-                value={me.user.name}
-                canEdit
-                locked={verified}
-                help={verified ? 'Your identity is verified, so this name can no longer be changed.' : 'You can change this until your identity is verified.'}
-                onSave={async (name) => {
-                  await api('/me/name', { name }, 'PUT');
-                  await qc.invalidateQueries({ queryKey: ['me'] });
-                }}
-              />
-            </div>
-            <VSteps
-              steps={[
-                { title: 'Install Self and add your document', state: started || approved ? 'done' : 'now', body: 'Get the Self app (iOS or Android) and hold your passport or biometric ID card to your phone so it can read the chip.' },
-                { title: 'Prove the checks', state: stop ? 'stop' : approved || v.status === 'pending' ? 'done' : started ? 'now' : 'todo', body: 'Approve the request in Self. It proves you are 18 or over and not on a sanctions list, and shares only the country that issued your document.' },
-                { title: 'Recorded on your account', state: recorded ? 'done' : approved || v.status === 'pending' ? 'now' : 'todo', body: personal?.status !== 'deployed' ? 'Your account is still being created; the result is recorded as soon as it is live.' : 'The compliance service writes the result to the policy contract.' },
-              ]}
-            />
-            {v.status === 'pending' && !checking && <Note tone="info" icon="clock">Self accepted your proof and it is being confirmed.</Note>}
-            {!checking && <SelfStart v={v} />}
-            {v.status !== 'not_started' && <VerificationSummary v={v} />}
-          </div>
-        </section>
-
-        <aside className="stack">
-          <section className="card card-p stack-s">
-            <span className="ic-tile brand"><Icon name="eye" size={18} /></span>
-            <h3>What Warrant Desk sees</h3>
-            <ul className="checklist">
-              <li className="pass"><Icon name="checkCircle" size={16} /><span className="grow">You are 18 or over</span></li>
-              <li className="pass"><Icon name="checkCircle" size={16} /><span className="grow">You are not on a sanctions list</span></li>
-              <li className="pass"><Icon name="checkCircle" size={16} /><span className="grow">The country that issued your document</span></li>
-              <li className="fail"><Icon name="xCircle" size={16} /><span className="grow">Never your name, document number or date of birth</span></li>
-            </ul>
-          </section>
-          <section className="card card-p stack-s">
-            <span className="ic-tile"><Icon name="layers" size={18} /></span>
-            <h3>What is recorded on Stellar</h3>
-            <p className="small muted">Three facts against your account in the policy contract: that it is verified, its tier, and its country. Authorities can only file warrants against accounts in their own country; this is how the contract checks that. One document verifies one account.</p>
-          </section>
-        </aside>
-      </div>
-    </div>
+    <>
+      <Head title="Identity" sub={verified ? undefined : 'Optional for personal accounts. Required before your business can be verified.'} />
+      {checking || v.status === 'pending' ? <Note tone="info" title="We’re checking your proof">Usually under a minute. You can leave this page. We will email you.</Note>
+        : verified ? <Note tone="ok" title="You’re verified">{tiers.verified ? `You can move up to ${tiers.verified} USDC in and out each month.` : 'There is no monthly limit on moving money in or out of your account.'}</Note>
+          : v.status === 'on_hold' ? <Note tone="warn" title="A person needs to look at this">{v.reason ? `${v.reason} ` : ''}You do not need to do anything. We will email you with the result.</Note>
+            : v.status === 'rejected' ? <Note tone="bad" title="This document cannot be used">{v.reason ? `${v.reason} ` : ''}You can keep using this account{tiers.open ? ` with the ${tiers.open} USDC monthly limit` : ''}. If you think this is wrong, reply to the email we sent you.</Note>
+              : v.status === 'retry' && v.reason ? <Note tone="warn" title="That didn’t work. You can try again">{v.reason}</Note>
+                : cancelled && <Note tone="warn" title="The check was not finished">Nothing was recorded. You can start again whenever you are ready.</Note>}
+      {fresh && <Note tone="info" title="What changes when you verify">{limit} Approved authorities in the country of your document can then file warrants about your account. They cannot do that for an unverified account.</Note>}
+      <KV rows={[
+        ['Legal name', <>{me.user.name} {verified ? <span className="fine-i">Locked now that you are verified</span> : <Btn sm icon="edit" onClick={() => setRenaming(true)}>Correct it</Btn>}</>],
+        verified && v.country ? ['Country of your document', countryName(v.country)] : null,
+        v.onchain_tx ? ['Recorded on Stellar', <>{v.onchain_at && `${date(v.onchain_at)}. `}<TxLink tx={v.onchain_tx} /></>] : verified ? ['Recorded on Stellar', 'In progress. The new limit applies once this is done'] : null,
+      ]} />
+      {fresh && <p className="fine">Fix any mistake in your name now. It cannot be changed after you verify.</p>}
+      <Facts />
+      {fresh && (
+        <>
+          <ErrorNote error={start.error} />
+          <div className="acts"><Btn kind="pri" icon="id" busy={start.busy} onClick={() => start.run()}>{start.busy ? 'Opening…' : v.status === 'retry' ? 'Try again' : 'Start the check'}</Btn></div>
+          <p className="fine">You need the Self app on your phone, and a passport or ID card with a chip. It takes about 2 minutes. One document can verify one account.</p>
+        </>
+      )}
+      {renaming && (
+        <LegalNameDialog
+          value={me.user.name} label="Full legal name" help="As on your passport or ID card. It cannot be changed after you verify." onClose={() => setRenaming(false)}
+          onSave={async (name) => {
+            await api('/me/name', { name }, 'PUT');
+            await qc.invalidateQueries({ queryKey: ['me'] });
+          }}
+        />
+      )}
+    </>
   );
 }

@@ -1,16 +1,16 @@
-import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useRef, useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
+import { date, periodOf, plural, sha256Hex, unixDate } from '../../lib/format';
+import { useRequesters, useRules, useWarrants } from '../../lib/queries';
 import { voteWarrant } from '../../lib/registry';
 import { scopeRule } from '../../lib/scope';
-import { useRequesters, useRules, useWarrants } from '../../lib/queries';
 import { useOrgContext } from '../../lib/useOrg';
-import { sha256Hex } from '../../lib/format';
-import { Banner, Country, Dialog, Empty, ErrorNote, Field, Icon, Loading, Note, PageHead, Spinner, Tag, WarrantTag, useAction } from '../../ui/kit';
-import { Instrument, KIND_LABEL, SeatDecisions, WarrantLifecycle, WarrantTimeline } from '../../ui/warrant';
+import { KIND_INDEX } from '../../ui/approval';
+import { AreaField, Btn, Check, Checks, Dialog, Empty, ErrorNote, Failed, Head, Icon, KV, Loading, Note, Sec, WarrantTag, toast, useAction } from '../../ui/kit';
+import { NotFound } from '../../ui/shell';
+import { Decisions, OnRecord, WarrantPaper, seatName } from '../../ui/warrant';
 import { useSeat } from './common';
-
-const KIND_INDEX = { tax_authority: 0, financial_regulator: 1, court: 2, law_enforcement: 3 } as const;
 
 export default function ReviewDetail() {
   const { id } = useParams();
@@ -20,134 +20,116 @@ export default function ReviewDetail() {
   const requesters = useRequesters();
   const rules = useRules();
   const { seat, council } = useSeat(ctx);
+  const file = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState('');
-  const [check, setCheck] = useState<{ name: string; match: boolean } | null>(null);
-  const [confirm, setConfirm] = useState<boolean | null>(null);
+  const [bad, setBad] = useState('');
+  const [doc, setDoc] = useState<{ name: string; match: boolean } | null>(null);
+  const [ask, setAsk] = useState<boolean | null>(null);
+  const [read, setRead] = useState(false);
   const w = warrants.data?.warrants.find((x) => x.id === Number(id));
 
   const vote = useAction(async (approve: boolean) => {
     await voteWarrant(ctx!.account!, w!.id, seat!.seat, approve, note.trim());
     await qc.invalidateQueries({ queryKey: ['warrants'] });
-    setNote('');
-    setConfirm(null);
+    setAsk(null);
+    toast('Your vote is on the public record');
   });
 
-  if (!ctx) return <Empty icon="lock" title="Not a member">You are not a member of this organization.</Empty>;
-  if (warrants.isLoading) return <Loading />;
-  if (!w) return <Empty icon="doc" title={`Warrant #${id} is not on the log`} />;
+  if (!ctx) return <NotFound />;
+  const back: [string, string] = ['Reviews', `/org/${ctx.org.id}/review`];
+  if (warrants.isPending || council.isPending) return <><Head title="Warrant" back={back} /><Loading lines={7} big /></>;
+  if (!warrants.data || !council.data) return <><Head title="Warrant" back={back} /><Failed what="This warrant could not be loaded" retry={() => { void warrants.refetch(); void council.refetch(); }} /></>;
+  if (!w) return <><Head title="Warrant" back={back} /><Empty icon="doc" title={`There is no warrant #${id}`} action={<Btn to={back[1]}>Back to reviews</Btn>}>Check the number. A warrant filed in the last minute may take a moment to appear.</Empty></>;
+
+  const p = periodOf(w);
   const r = requesters.data?.requesters.find((x) => x.account === w.requester);
   const rule = scopeRule(rules.data, r?.country, KIND_INDEX[w.kind]);
-  const days = Math.round((w.to - w.from) / 86400);
-  const myVote = seat && w.votes.find((v) => v.seat === seat.seat);
-  const canVote = Boolean(seat && seat.custodian?.accepted && !myVote && w.status === 'pending' && ctx.canSign);
+  const mine = seat && w.votes.find((v) => v.seat === seat.seat);
+  const yes = w.votes.filter((v) => v.approve);
+  const no = w.votes.filter((v) => !v.approve);
+  const hidden = Boolean(w.subject.sealed && !w.revealed);
+  const canVote = Boolean(seat?.custodian?.accepted && ctx.canSign && !mine && w.status === 'pending');
+  const others = [1, 2, 3].filter((s) => s !== seat?.seat && !w.votes.some((v) => v.seat === s)).map((s) => seatName(council.data, s));
+
+  const refuse = () => {
+    if (!note.trim()) return setBad('Write why you are refusing. The authority and the public will read it.');
+    vote.setError(null);
+    setAsk(false);
+  };
+  const approve = () => { setRead(false); vote.setError(null); setAsk(true); };
+
+  const standing = mine
+    ? <Note tone="ok" title={`You ${mine.approve ? 'approved' : 'refused'} this warrant`}>{w.status === 'pending' ? `${plural(yes.length, 'approval')} and ${plural(no.length, 'refusal')} so far. ${others.join(' or ')} decides next.` : mine.approve && w.status === 'approved' ? 'Your node answers when the officer opens the records. You don’t need to do anything else.' : 'It has been decided. You don’t need to do anything else.'}</Note>
+    : w.status !== 'pending' ? <Note title="This warrant has been decided">Votes cannot be added or changed.</Note>
+      : !seat?.custodian?.accepted ? <Note tone="info" title="You can read this, but not vote">{ctx.org.legal_name} does not hold an accepted seat.</Note>
+        : !ctx.canSign ? <Note tone="warn" title="You can read this, but not vote" action={<Btn sm to={`/org/${ctx.org.id}?tab=signing`}>See who can sign</Btn>}>Voting needs signing access for {ctx.org.legal_name}.</Note> : null;
 
   return (
-    <div className="stack-l">
-      <PageHead
-        crumb={<Link className="crumb" to={`/org/${ctx.org.id}/review`}><Icon name="back" size={14} />Review queue</Link>}
-        title={`Warrant #${w.id}`}
-        meta={<WarrantTag status={w.status} />}
-        sub={<>{w.requesterName ?? 'Authority'} · {KIND_LABEL[w.kind]} · {w.reference}</>}
-      />
-      <section className="card card-p"><WarrantLifecycle w={w} /></section>
-      {w.violation && <Banner tone="bad" icon="alert" title="Jurisdiction flag">The account turned out to be outside the authority’s jurisdiction when it was unsealed.</Banner>}
-
+    <>
+      <Head title={`Warrant #${w.id}`} sub={w.reference} actions={<WarrantTag status={w.status} />} back={back} />
+      {w.violation && <Note tone="bad" title="The account was in another country">When the account was shown, the network found it outside the authority’s country. This is on the public record.</Note>}
       <div className="split">
-        <Instrument w={w} />
-
-        <aside className="stack sticky">
-          <section className="card">
-            <div className="card-h">
-              <div className="grow"><h3>Your decision</h3><p>{seat ? <>Voting as seat {seat.seat}, {seat.custodian?.name}</> : 'Your organization does not hold a seat'}</p></div>
-            </div>
-            <div className="card-b stack">
-              <ul className="checklist">
-                <li className={r?.status === 'active' ? 'pass' : 'fail'}>
-                  <Icon name={r?.status === 'active' ? 'checkCircle' : 'xCircle'} size={16} />
-                  <span className="grow">{r ? 'Accredited authority' : 'Not an accredited authority'}<span>{r ? <>{KIND_LABEL[r.kind]} in <Country code={r.country} />{r.status !== 'active' && ' · suspended'}</> : 'The registry would have refused this filing'}</span></span>
-                </li>
-                <li className={rule && days <= rule.max_window_days ? 'pass' : 'warn'}>
-                  <Icon name={rule && days <= rule.max_window_days ? 'checkCircle' : 'alert'} size={16} />
-                  <span className="grow">Period of {days} days<span>{rule ? `The rules allow up to ${rule.max_window_days}` : 'No rule found for this authority'}</span></span>
-                </li>
-                <li className="pass">
-                  <Icon name="checkCircle" size={16} />
-                  <span className="grow">Account verified and in jurisdiction<span>Checked by the registry at filing{w.subject.sealed ? ', and again when unsealed' : ''}</span></span>
-                </li>
-                <li className={check ? (check.match ? 'pass' : 'fail') : 'wait'}>
-                  <Icon name={check ? (check.match ? 'checkCircle' : 'xCircle') : 'clock'} size={16} />
-                  <span className="grow">
-                    Legal instrument matches
-                    <span>{check ? (check.match ? `${check.name} is the instrument filed on-chain` : `${check.name} is not the instrument filed`) : 'Get it from the authority through your secure channel, then check it below'}</span>
-                  </span>
-                </li>
-              </ul>
-              <Field
-                label="Check the instrument against the on-chain hash"
-                help="Ask the authority for the same file they hashed at filing. Drop it here — it is hashed in this browser only and never uploaded. A match proves it is the instrument committed on Stellar."
-              >
-                <input
-                  type="file"
-                  className="in"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return setCheck(null);
-                    const h = await sha256Hex(new Uint8Array(await f.arrayBuffer()));
-                    setCheck({ name: f.name, match: h === w.docHash.toLowerCase() });
-                  }}
-                />
-              </Field>
-              {check && (
-                <Note tone={check.match ? 'ok' : 'bad'} title={check.match ? 'Instrument matches' : 'Instrument does not match'}>
-                  {check.match
-                    ? `${check.name} has the same SHA-256 as the filing.`
-                    : `${check.name} does not match sha256:${w.docHash.slice(0, 16)}… — ask the authority for the exact file they attached.`}
-                </Note>
-              )}
-
-              {!seat ? null : myVote ? (
-                <Note tone={myVote.approve ? 'ok' : 'bad'} title={`You ${myVote.approve ? 'approved' : 'rejected'} this warrant`}>{myVote.note ? `“${myVote.note}”` : 'No note.'}</Note>
-              ) : w.status !== 'pending' ? (
-                <Note tone="mut">Decided without your vote.</Note>
-              ) : !ctx.canSign ? (
-                <Note tone="warn">You can’t sign for your organization’s account yet. The officer who created it can give you access on the organization page.</Note>
-              ) : (
-                <>
-                  <Field label="Public note" htmlFor="note" help="Published with your vote. Required to reject. Never include personal data.">
-                    <textarea id="note" className="in" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder="e.g. Instrument checked against court record 2026/CR/1182" />
-                  </Field>
-                  {!check?.match && <Note tone="warn">You have not checked the instrument on this device. Approve only if you have checked it another way.</Note>}
-                  <div className="grid2" style={{ gap: 8 }}>
-                    <button type="button" className="btn dng" onClick={() => setConfirm(false)} disabled={vote.busy || !note.trim()} title={note.trim() ? '' : 'Explain a rejection in the note'}><Icon name="x" size={15} />Reject</button>
-                    <button type="button" className="btn ok-solid" onClick={() => setConfirm(true)} disabled={vote.busy}><Icon name="check" size={15} />Approve</button>
-                  </div>
-                </>
-              )}
-              <ErrorNote error={confirm === null ? vote.error : null} />
-            </div>
-          </section>
-          <SeatDecisions w={w} council={council.data} mySeat={seat?.seat} />
-          <WarrantTimeline w={w} council={council.data} />
-        </aside>
+        <div>
+          <WarrantPaper w={w} />
+          <Sec title="What each custodian decided"><Decisions w={w} council={council.data} mine={seat?.seat} /></Sec>
+        </div>
+        <div>
+          {standing}
+          <Sec title={canVote ? '1. Compare the document' : 'Compare the document'}>
+            {doc ? <Note tone={doc.match ? 'ok' : 'bad'} title={doc.match ? 'The document matches' : 'This is not the same file'} action={<Btn sm onClick={() => file.current?.click()}>Try another file</Btn>}>{doc.match ? `${doc.name} is identical to the one the authority used.` : `${doc.name} differs from the one the authority used. Ask them for the exact file before you decide.`}</Note> : (
+              <div className="pick" data-tour="doc">
+                <Icon name="file" size={22} />
+                <div><b>Your copy of the order</b><span>The authority sends it to you directly. It is compared on your computer and not uploaded.</span></div>
+                <Btn sm onClick={() => file.current?.click()}>Choose file</Btn>
+              </div>
+            )}
+            <input ref={file} type="file" hidden aria-label="Your copy of the order" onChange={async (e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) setDoc({ name: f.name, match: (await sha256Hex(new Uint8Array(await f.arrayBuffer()))) === w.docHash.toLowerCase() });
+            }} />
+          </Sec>
+          <Sec title={canVote ? '2. Judge for yourself' : 'What to judge'}>
+            <ul className="dots-l">
+              <li>Is it signed, and by someone with the power to sign it?</li>
+              <li>{hidden ? 'Does it name one account holder?' : 'Does it name this account holder?'}</li>
+              <li>Does it cover these dates, and no fewer?</li>
+              <li>{w.subject.sealed ? `Does it justify delaying notice to the holder until ${unixDate(w.embargoUntil)}?` : 'Is telling the holder now in line with the order?'}</li>
+            </ul>
+          </Sec>
+          {canVote && (
+            <section className="next" data-tour="decide">
+              <h2>3. Your decision</h2>
+              <AreaField label="Public note" max={200} value={note} onChange={(v) => { setNote(v); setBad(''); }} error={bad} help="Required to refuse, optional to approve. Everyone can read it, so leave out personal details." />
+              <div className="acts"><Btn kind="pri" first="vote" disabled={doc?.match === false} onClick={approve}>Approve</Btn><Btn kind="dng" first="vote" onClick={refuse}>Refuse</Btn></div>
+              <p className="fine">{doc?.match === false ? 'You cannot approve while the document does not match.' : 'Your vote is public and cannot be changed.'}</p>
+            </section>
+          )}
+          <Sec title="Already checked by the network">
+            <Checks items={[
+              r ? [r.status === 'active' ? 'ok' : 'bad', r.status === 'active' ? 'The authority is approved to file' : 'The authority has since been suspended', `Approved ${date(r.accreditedAt)}`] : ['ok', 'The authority was approved when it filed'],
+              rule ? [p.days <= rule.max_window_days ? 'ok' : 'warn', p.days <= rule.max_window_days ? 'The dates are within the limit' : 'The dates are longer than today’s limit', `${p.days} of ${plural(rule.max_window_days, 'day')}`] : ['ok', 'The dates were within the limit when it was filed', plural(p.days, 'day')],
+              hidden ? ['todo', 'The account’s country', 'Hidden for now. It is checked when the records are opened'] : w.violation ? ['bad', 'The account is not in the authority’s country'] : ['ok', 'The account is verified in the authority’s country'],
+            ]} />
+          </Sec>
+        </div>
       </div>
+      <OnRecord w={w} council={council.data} />
 
-      {confirm !== null && canVote && (
+      {ask !== null && (
         <Dialog
-          title={confirm ? `Approve warrant #${w.id}?` : `Reject warrant #${w.id}?`}
-          sub={confirm ? 'With a second approval the authority can collect the disclosure of this account for this period.' : 'With a second rejection nothing can be disclosed under this warrant.'}
-          icon={confirm ? 'check' : 'x'}
-          tone={confirm ? 'ok' : 'bad'}
-          onClose={() => setConfirm(null)}
-          footer={<><button className="btn sec" onClick={() => setConfirm(null)}>Cancel</button><button className={`btn ${confirm ? 'ok-solid' : 'dng-solid'}`} onClick={() => vote.run(confirm)} disabled={vote.busy}>{vote.busy && <Spinner />}{vote.busy ? 'Signing…' : confirm ? 'Approve and sign' : 'Reject and sign'}</button></>}
+          title={ask ? `Approve warrant #${w.id}?` : `Refuse warrant #${w.id}?`} onClose={() => setAsk(null)} busy={vote.busy}
+          footer={<><Btn onClick={() => setAsk(null)} disabled={vote.busy}>Go back</Btn><Btn kind={ask ? 'pri' : 'dng'} icon="finger" busy={vote.busy} disabled={ask && !doc?.match && !read} onClick={() => vote.run(ask)}>{ask ? 'Approve' : 'Refuse'}</Btn></>}
         >
-          <div className="hash" style={{ fontFamily: 'var(--sans)', fontSize: 13 }}>
-            <div className="row-s"><Tag tone="mut">Seat {seat!.seat}</Tag><b>{confirm ? 'Approve' : 'Reject'}</b></div>
-            <div style={{ marginTop: 6 }}>{note.trim() ? `“${note.trim()}”` : <span className="muted">No note</span>}</div>
-          </div>
-          <span className="small muted">Your vote and note are published on the transparency log and cannot be changed. You confirm with your passkey.</span>
+          <p>{ask
+            ? yes.length ? `${seatName(council.data, yes[0].seat)} has already approved. With your vote there are two, so the officer will be able to open this account’s payments for ${p.from} to ${p.to}.` : 'This is the first approval. One more custodian has to approve before anything can be opened.'
+            : no.length ? `${seatName(council.data, no[0].seat)} has already refused. With your vote there are two, which ends this warrant. Nothing will be opened.` : yes.length ? `One custodian has approved. If you refuse, ${others.join(' or ')} decides.` : 'This is the first refusal. A second one ends this warrant.'}</p>
+          {note.trim() && <KV rows={[['Your public note', note.trim()]]} />}
+          {ask && !doc?.match && <><Note tone="warn" title="You haven’t compared the document here">Approve only if you have checked it another way.</Note><Check checked={read} onChange={setRead}>I have read the signed order</Check></>}
+          <p className="fine">Your vote is public and cannot be changed.</p>
           <ErrorNote error={vote.error} />
         </Dialog>
       )}
-    </div>
+    </>
   );
 }

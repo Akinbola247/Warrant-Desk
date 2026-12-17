@@ -1,43 +1,76 @@
-import { useState } from 'react';
-import { ago, dateTime } from '../../lib/format';
-import { Empty, ErrorNote, Loading, PageHead, SearchInput } from '../../ui/kit';
-import { useOpAudit } from './api';
+import { useMemo, useState } from 'react';
+import { dateTime, short } from '../../lib/format';
+import { useOrgContext } from '../../lib/useOrg';
+import { Await, Btn, Empty, Head, TextField } from '../../ui/kit';
+import { NotFound } from '../../ui/shell';
+import { useOpAudit, useOpOrgs } from './api';
+
+interface Entry { id: number; action: string; target: string | null; detail: unknown; at: string; actor_email: string | null }
+const PROPOSED: Record<string, string> = { accredit: 'that an authority may file warrants', setProfile: 'a rule set', assignCountry: 'rules for a country', replaceCustodian: 'a new custodian for a seat', refreshShares: 'refreshing the key shares' };
+
+/** One recorded action as a sentence that follows the person's name. */
+function did(e: Entry, orgs: Map<string, string>): string {
+  const d = (e.detail && typeof e.detail === 'object' ? e.detail : {}) as Record<string, unknown>;
+  const s = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
+  const org = orgs.get(s(d.orgId ?? d.org)) ?? orgs.get(e.target ?? '') ?? 'an organization';
+  const account = e.target ? short(e.target, 5, 4) : 'an account';
+  const why = s(d.reason) && `. Reason: “${s(d.reason)}”`;
+  switch (e.action) {
+    case 'user.registered': return 'created their Warrant Desk sign-in';
+    case 'organization.created': return `added ${s(d.legalName) || org}`;
+    case 'organization.name': return `changed the legal name of ${s(d.from)} to ${s(d.to)}`;
+    case 'invitation.created': return `invited ${s(d.email)} to ${org} as ${s(d.role)}`;
+    case 'invitation.accepted': return `joined ${org}`;
+    case 'business.submitted': return `sent the business details of ${org}`;
+    case 'business.approved': return `verified ${org}`;
+    case 'business.returned': return `sent back the business details of ${org}${s(d.note) && `. Note: “${s(d.note)}”`}`;
+    case 'account.provisioned': return `created the account of ${org}`;
+    case 'account.access_granted': return `gave someone signing access at ${org}`;
+    case 'account.access_removed': return `removed someone’s signing access at ${org}`;
+    case 'account.denied': return `blocked account ${account}${why}`;
+    case 'account.undenied': return `unblocked account ${account}${why}`;
+    case 'requester.suspended': return `suspended the authority with account ${account}${why}`;
+    case 'custodian.node_registered': return `switched on the node of ${org}`;
+    case 'custodian.seated': return `gave seat ${s(d.seat)} to ${org}`;
+    case 'proposal.created': return `proposed ${PROPOSED[s(d.type)] ?? 'a change'} (proposal #${e.target})`;
+    case 'proposal.executed': return `applied proposal #${e.target}`;
+    case 'profile.name': return `changed a legal name from ${s(d.from)} to ${s(d.to)}`;
+    case 'faucet.drip': return `took test USDC for account ${account}`;
+    default: return e.action.startsWith('proposal.cancel') ? `withdrew proposal #${e.target}` : e.action.replace(/[._]/g, ' ');
+  }
+}
 
 export default function Audit() {
+  const ctx = useOrgContext();
   const audit = useOpAudit();
+  const orgs = useOpOrgs().data?.organizations;
+  const names = useMemo(() => new Map((orgs ?? []).map((o) => [o.id, o.legal_name])), [orgs]);
   const [q, setQ] = useState('');
-  if (audit.isLoading) return <Loading />;
-  const all = audit.data?.entries ?? [];
-  const needle = q.trim().toLowerCase();
-  const list = needle ? all.filter((e) => [e.action, e.target, e.actor_email, JSON.stringify(e.detail)].some((x) => x?.toLowerCase().includes(needle))) : all;
+  const [all, setAll] = useState(false);
+  if (ctx?.org.kind !== 'operator') return <NotFound />;
   return (
-    <div className="stack-l">
-      <PageHead title="Staff audit trail" sub="Every action taken through the operator’s systems, and by whom. On-chain actions also appear on the public log." />
-      <ErrorNote error={audit.error} />
-      <section className="card">
-        <div className="toolbar">
-          <span className="grow small muted">{needle ? `${list.length} of ${all.length} entries` : `${all.length} entries`}</span>
-          <SearchInput value={q} onChange={setQ} placeholder="Search action, person or target" />
-        </div>
-        {!list.length ? <Empty icon="list" title={all.length ? 'Nothing matches' : 'Nothing recorded yet'} /> : (
-          <div className="scroll-x">
-            <table className="t">
-              <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead>
-              <tbody>
-                {list.map((e) => (
-                  <tr key={e.id}>
-                    <td className="small nowrap" title={dateTime(e.at)}>{ago(e.at)}</td>
-                    <td className="small">{e.actor_email ?? <span className="muted">System</span>}</td>
-                    <td><span className="tag mut mono">{e.action}</span></td>
-                    <td className="mono xs break">{e.target ?? '—'}</td>
-                    <td><details><summary className="small">View</summary><pre className="json">{JSON.stringify(e.detail, null, 2)}</pre></details></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-    </div>
+    <>
+      <Head title="Staff activity" sub="What was done through Warrant Desk’s own systems, and by whom. Only staff can see this page." />
+      <Await q={audit} what="The activity could not be loaded" lines={8}>
+        {({ entries }) => {
+          if (!entries.length) return <Empty icon="log" title="No activity yet">Every action taken in this workspace is recorded here.</Empty>;
+          const needle = q.trim().toLowerCase();
+          const list = entries.map((e) => ({ e, text: did(e, names) })).filter(({ e, text }) => !needle || `${text} ${e.actor_email ?? ''} ${e.action} ${e.target ?? ''} ${JSON.stringify(e.detail)}`.toLowerCase().includes(needle));
+          return (
+            <>
+              <div className="filters"><TextField label="Search" mode="search" placeholder="A person, organization or action" value={q} onChange={setQ} /></div>
+              {list.length ? (
+                <ul className="feed">
+                  {(all ? list : list.slice(0, 50)).map(({ e, text }) => (
+                    <li key={e.id}><time dateTime={e.at}>{dateTime(e.at)}</time><div><p><b>{e.actor_email ?? 'The system'}</b> {text}</p><details><summary>Raw record</summary><pre>{JSON.stringify({ action: e.action, target: e.target, detail: e.detail }, null, 2)}</pre></details></div></li>
+                  ))}
+                </ul>
+              ) : <Empty icon="search" title="Nothing matches" action={<Btn onClick={() => setQ('')}>Clear search</Btn>} />}
+              {!all && list.length > 50 && <div className="acts"><Btn onClick={() => setAll(true)}>Show all {list.length}</Btn></div>}
+            </>
+          );
+        }}
+      </Await>
+    </>
   );
 }

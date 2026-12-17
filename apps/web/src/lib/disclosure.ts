@@ -3,7 +3,8 @@
  *  1. ask each custodian node for its disclosure of the warrant;
  *  2. open each sealed box with the officer's per-warrant key (passkey PRF);
  *  3. check every plaintext against the node's on-chain attestation;
- *  4. verify each partial decryption against the seat's on-chain key share;
+ *  4. verify each partial decryption against the key share the seat held when
+ *     it answered, after checking those shares still make the council's key;
  *  5. combine two seats' partials per event and open the event's auditor
  *     ciphertexts, each opening checked against the transaction's commitment.
  * Nothing here trusts the operator: the archive only supplies public events,
@@ -11,8 +12,9 @@
  */
 import { sha256 } from '@noble/hashes/sha2.js';
 import { box, initCrypto, pointFromBytes } from '@warrant-desk/sdk';
-import { type Seat, combinePartials, openTransfer, openWithdraw, verifyPartial } from '@warrant-desk/sdk/threshold';
+import { type Seat, combinePartials, keyFromPublicShares, openTransfer, openWithdraw, verifyPartial } from '@warrant-desk/sdk/threshold';
 import { decodeArchived, decodePayload, transferCiphertexts, withdrawCiphertexts } from '@warrant-desk/chain';
+import { dateTime } from './format';
 import { type AccountRow, api, chain, rootSecret } from './client';
 import type { Council, Warrant } from './queries';
 import { bytesToHex, credentialOf, hexToBytes, sealSubject, warrantSecrets } from './registry';
@@ -68,6 +70,14 @@ export interface Statement {
 
 export type Progress = (step: string) => void;
 
+/** What the officer sees while the records are put together. */
+export const OPEN = {
+  key: 'Confirm with your passkey: open this warrant’s records',
+  check: 'Checking both answers against the public record',
+  join: 'Putting the records together',
+};
+export const WRONG_ACCOUNT = 'This is not the account in the warrant. Check your own copy of the order';
+
 interface ArchivedRow { id: string; contract_id: string; ledger: number; closed_at: string; tx_hash: string; name: string; topics_xdr: string[]; value_xdr: string; payload_xdr: string | null }
 
 async function archived(subject: string): Promise<Map<string, ArchivedRow>> {
@@ -81,6 +91,21 @@ async function archived(subject: string): Promise<Map<string, ArchivedRow>> {
   }
 }
 
+/** The three public shares of one key version, once they are shown to make the council's key. */
+async function sharesOf(epoch: number, council: Council) {
+  const { shares } = await api<{ shares: { epoch: number; seat: Seat; share: string }[] }>('/public/key-shares');
+  const of = new Map(shares.filter((s) => s.epoch === epoch).map((s) => [s.seat, pointFromBytes(hexToBytes(s.share))]));
+  const [a, b, c] = ([1, 2, 3] as const).map((seat) => of.get(seat));
+  if (!a || !b || !c) throw new Error('The custodians’ key shares have not reached our records yet. Try again in a minute');
+  // A refresh changes the shares and never the key, so every version must lead back to it.
+  if (!council.auditorKey || !keyFromPublicShares(a, b, c).equals(pointFromBytes(hexToBytes(council.auditorKey)))) {
+    throw new Error('The custodians’ key shares do not match the council’s key. Nothing was opened');
+  }
+  return of;
+}
+
+class TooEarly extends Error {}
+
 /** Asks one node; a node that refuses says why, on-chain and in its answer. */
 async function ask(url: string, id: number, opening?: { subject: string; salt: string }): Promise<NodeResponse> {
   const res = await fetch(`${url}/warrants/${id}/disclosure`, {
@@ -89,7 +114,10 @@ async function ask(url: string, id: number, opening?: { subject: string; salt: s
     body: opening ? JSON.stringify(opening) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error ?? `node answered ${res.status}`);
+  // The last payments of a period that ends today need a few minutes to be final.
+  const from = /period is still open.*from (\S+Z)/.exec(data.error ?? '')?.[1];
+  if (from) throw new TooEarly(`The last payments in this period are still being finalized. You can open the records from ${dateTime(from)}`);
+  if (!res.ok) throw new Error(data.error ?? `its node answered with an error (${res.status})`);
   return data as NodeResponse;
 }
 
@@ -106,35 +134,45 @@ export async function collect(
   progress: Progress,
 ): Promise<Statement> {
   const registry = chain.contracts.registry;
-  progress('Unlocking the warrant key with your passkey');
+  progress(OPEN.key);
   const s = warrantSecrets(await rootSecret(credentialOf(account)), w.docHash);
   if (bytesToHex(s.deliveryKey) !== w.deliveryKey.toLowerCase()) {
-    throw new Error('this passkey did not file the warrant: only the filing officer’s passkey can open its disclosure');
+    throw new Error('This is not the passkey that filed the warrant. Only the officer who filed it can open the records');
   }
   if (w.subject.sealed && bytesToHex(sealSubject(subject, s.salt)) !== w.subject.sealed.toLowerCase()) {
-    throw new Error('that is not the account this warrant was sealed for');
+    throw new Error(WRONG_ACCOUNT);
   }
   await initCrypto();
 
+  const nameOf = (n: number) => council.seats.find((x) => x.seat === n)?.custodian?.name ?? `Custodian ${n}`;
   const seats = council.seats.filter((x) => x.nodeUrl && x.custodian?.key_share);
   const opening = w.subject.sealed ? { subject, salt: bytesToHex(s.salt) } : undefined;
-  const opened: { seat: Seat; plain: Plain; resp: NodeResponse }[] = [];
+  type Answer = { seat: Seat; plain: Plain; resp: NodeResponse };
+  const answers: Answer[] = [];
+  // Parts only fit together when both were made with the same version of the key.
+  let opened: Answer[] = [];
   const failures: string[] = [];
   for (const seat of seats) {
-    if (opened.length === 2) break;
-    progress(`Requesting seat ${seat.seat}’s disclosure from ${new URL(seat.nodeUrl!).host}`);
+    if (opened.length) break;
+    progress(`Asking ${nameOf(seat.seat)}`);
     try {
       const resp = await ask(seat.nodeUrl!, w.id, opening);
       const bytes = box.open(s.deliverySecret, resp.box, aad(registry, w.id, resp.seat));
-      if (bytesToHex(sha256(bytes)) !== resp.partialsHash) throw new Error('the box does not match the hash the node reported');
-      opened.push({ seat: resp.seat, plain: JSON.parse(new TextDecoder().decode(bytes)), resp });
+      if (bytesToHex(sha256(bytes)) !== resp.partialsHash) throw new Error('its answer did not match its own fingerprint');
+      const answer: Answer = { seat: resp.seat, plain: JSON.parse(new TextDecoder().decode(bytes)), resp };
+      const partner = answers.find((x) => x.plain.epoch === answer.plain.epoch);
+      if (partner) opened = [partner, answer];
+      answers.push(answer);
     } catch (e) {
-      failures.push(`seat ${seat.seat}: ${(e as Error).message}`);
+      // Every node keeps the same clock: asking the others changes nothing.
+      if (e instanceof TooEarly) throw e;
+      failures.push(`${nameOf(seat.seat)}: ${/Failed to fetch|NetworkError|Load failed/.test((e as Error).message) ? 'did not answer' : (e as Error).message}`);
     }
   }
-  if (opened.length < 2) throw new Error(`two custodians must disclose; ${failures.join('; ') || 'no node is registered yet'}`);
+  if (answers.length < 2) throw new Error(`Two custodians have to answer, and ${answers.length === 1 ? 'only one' : 'none'} did. ${failures.join('. ') || 'Their nodes are not switched on yet'}. The approval still stands, so you can try again later`);
+  if (!opened.length) throw new Error(`The custodians’ key was refreshed between their answers, so the answers do not fit together. ${failures.length ? `${failures.join('. ')}. Try again once that node is back` : 'File a new warrant for this period'}`);
 
-  progress('Checking each disclosure against the custodians’ on-chain attestations');
+  progress(OPEN.check);
   let current = w;
   for (let i = 0; i < 6; i++) {
     if (opened.every((o) => current.attestations.some((a) => a.seat === o.seat && a.partialsHash === o.resp.partialsHash))) break;
@@ -143,22 +181,22 @@ export async function collect(
   }
   for (const o of opened) {
     const a = current.attestations.find((x) => x.seat === o.seat);
-    if (!a) throw new Error(`seat ${o.seat}’s attestation is not on the public log yet; try again in a minute`);
+    if (!a) throw new Error(`${nameOf(o.seat)}’s answer is not on the public record yet. Try again in a minute`);
     if (a.partialsHash !== o.resp.partialsHash || a.scopeHash !== o.plain.scopeHash) {
-      throw new Error(`seat ${o.seat} sent something other than what it attested on-chain`);
+      throw new Error(`${nameOf(o.seat)} sent something different from what it put on the public record. Nothing was opened`);
     }
   }
   const [A, B] = opened;
-  if (A.plain.scopeHash !== B.plain.scopeHash) throw new Error('the two custodians disagree on which events are in scope');
+  if (A.plain.scopeHash !== B.plain.scopeHash) throw new Error('The two custodians disagree on which payments are in the period. Nothing was opened');
 
-  progress('Verifying the custodians’ proofs and opening each transaction');
-  const events = await archived(A.plain.subject);
+  progress(OPEN.join);
+  const [events, shares] = await Promise.all([archived(A.plain.subject), sharesOf(A.plain.epoch, council)]);
   const lines: StatementLine[] = [];
   for (const ea of A.plain.events) {
     const eb = B.plain.events.find((e) => e.id === ea.id);
     const row = events.get(ea.id);
-    if (!eb) throw new Error(`event ${ea.id} is missing from seat ${B.seat}’s disclosure`);
-    if (!row || !row.payload_xdr) throw new Error(`event ${ea.id} is not in the archive yet`);
+    if (!eb) throw new Error(`A payment is missing from ${nameOf(B.seat)}’s answer. Nothing was opened`);
+    if (!row || !row.payload_xdr) throw new Error('A payment in this period has not reached our records yet. Try again in a minute');
     const ev = decodeArchived({
       id: row.id, ledger: row.ledger, closedAt: row.closed_at, txHash: row.tx_hash, contractId: row.contract_id,
       topicsXdr: row.topics_xdr, valueXdr: row.value_xdr,
@@ -168,10 +206,9 @@ export async function collect(
       { o: A, e: ea },
       { o: B, e: eb },
     ].map(({ o, e }) => {
-      const keyShare = council.seats.find((x) => x.seat === o.seat)!.custodian!.key_share!;
       const p = { seat: o.seat, point: pointFromBytes(hexToBytes(e.P)), c: BigInt(e.c), z: BigInt(e.z) };
-      if (!verifyPartial(p, pointFromBytes(hexToBytes(keyShare)), R, proofContext(registry, w.id, e.id))) {
-        throw new Error(`seat ${o.seat}’s proof for event ${e.id} does not verify`);
+      if (!verifyPartial(p, shares.get(o.seat)!, R, proofContext(registry, w.id, e.id))) {
+        throw new Error(`${nameOf(o.seat)}’s proof for one payment is not valid. Nothing was opened`);
       }
       return p;
     });

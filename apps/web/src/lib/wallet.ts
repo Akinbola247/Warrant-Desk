@@ -22,6 +22,7 @@ import {
 import { type ArchiveRow, ChainError, read, simulate, tokenCalls, walletFromEvents, type WalletView } from '@warrant-desk/chain';
 import { ApiError, type AccountRow, api, cachedRoot, chain, relay, rootSecret } from './client';
 import { credentialOf, hexToBytes } from './registry';
+import { onLock } from './wallet-lock';
 
 const TOKEN = chain.contracts.token;
 const calls = tokenCalls(TOKEN);
@@ -36,11 +37,45 @@ async function authorized(address: string): Promise<boolean | null> {
 }
 
 function guardSpendable(amount: bigint, spendable: bigint) {
-  if (amount <= 0n || amount > spendable) throw new Error('That is more than the spendable balance.');
+  if (amount <= 0n || amount > spendable) throw new Error('That is more than you have available.');
 }
 const keys = new Map<string, AccountKeys>();
 
 export type Progress = (step: string) => void;
+
+/** What the person sees while money moves, in order. */
+const STEP = {
+  checkOwn: 'Checking your account',
+  prepare: 'Preparing your account. This takes a few seconds',
+  turnOn: 'Confirm with your passkey: turn on private payments',
+  drip: 'Adding 10 test USDC',
+  moveIn: 'Confirm with your passkey: move the money in',
+  add: 'Confirm with your passkey: add it to your balance',
+  check: 'Checking both accounts',
+  encrypt: 'Encrypting the amount. This takes a few seconds',
+  prove: 'Preparing the withdrawal. This takes a few seconds',
+  confirm: 'Confirm with your passkey',
+  wait: 'Waiting for Stellar to confirm',
+};
+export { STEP };
+export const SEND_PLAN = [STEP.check, STEP.encrypt, STEP.confirm, STEP.wait];
+export const WITHDRAW_PLAN = [STEP.check, STEP.prove, STEP.confirm, STEP.wait];
+
+export const MOVE_IN_PLAN = [STEP.moveIn, STEP.wait, STEP.add];
+export const TURN_ON_PLAN = [STEP.checkOwn, STEP.prepare, STEP.turnOn, ...(chain.network === 'testnet' ? [STEP.drip, STEP.moveIn, STEP.add] : [])];
+
+const OWN_BLOCKED = 'This account is blocked, or its verification was removed. Nothing was sent.';
+const THEIRS_BLOCKED = 'That account is blocked, or its verification was removed. Nothing was sent.';
+const NOT_ON = 'This person has not turned on private payments yet. Ask them to do it from their Home page.';
+
+/** Why `to` cannot be paid, checked before anything is signed. Undefined when it can, or when it could not be checked. */
+export async function payeeProblem(to: string, out: boolean): Promise<string | undefined> {
+  if ((await authorized(to)) === false) return 'This account is blocked, so it cannot receive money.';
+  if (!out) return (await onChainAccount(to)) ? undefined : NOT_ON;
+  if (!to.startsWith('G')) return undefined;
+  // An ordinary Stellar account must have agreed to hold USDC before it can be sent any.
+  return (await acceptsUsdc(to)) ? undefined : 'This address does not accept USDC on Stellar yet. Its owner has to add USDC in their wallet first.';
+}
 
 /** The account's confidential keys: one passkey prompt per session. */
 export async function walletKeys(account: AccountRow): Promise<AccountKeys> {
@@ -58,7 +93,7 @@ export async function walletKeys(account: AccountRow): Promise<AccountKeys> {
 }
 
 export const isUnlocked = (address: string) => keys.has(address);
-export const lock = () => keys.clear();
+onLock(() => keys.clear());
 
 let prover: Promise<Prover> | undefined;
 /** Loads the circuits and the proving backend once, on first use. */
@@ -102,6 +137,17 @@ export async function publicUsdc(address: string): Promise<bigint> {
   return v ? BigInt(scValToNative(v) as bigint) : 0n;
 }
 
+/** Whether an address can be sent ordinary USDC. Only a clear "no" from the USDC contract counts. */
+export async function acceptsUsdc(address: string): Promise<boolean> {
+  try {
+    await publicUsdc(address);
+    return true;
+  } catch (e) {
+    // 6: there is no such account. 13: it has not added USDC.
+    return !/#(6|13)\)/.test(String(e));
+  }
+}
+
 async function archive(address: string): Promise<ArchiveRow[]> {
   const out: ArchiveRow[] = [];
   let after: string | undefined;
@@ -136,13 +182,29 @@ const auditorKey = (hex: string) => pointFromBytes(hexToBytes(hex));
 
 export async function register(account: AccountRow, progress: Progress) {
   const k = await walletKeys(account);
-  progress('Proving your keys (this takes a few seconds)');
+  progress(STEP.prepare);
   const proof = await (await getProver()).prove('register', registerInputs(k, account.address));
-  progress('Confirm with your passkey');
+  progress(STEP.turnOn);
   return relay(account, calls.register(account.address, chain.auditorId, registerPayload(k), proof));
 }
 
 export const deposit = (account: AccountRow, amount: bigint) => relay(account, calls.deposit(account.address, account.address, amount));
+
+/** How much of `amount` this month's limit still lets the account move in. */
+export async function movableIn(address: string, amount: bigint): Promise<bigint> {
+  const [limit, used] = await Promise.all([
+    read<bigint | undefined | null>(chain, chain.contracts.policy, 'monthly_limit', { account: address }),
+    read<bigint>(chain, TOKEN, 'month_usage', { account: address, flow: 0 }),
+  ]);
+  if (limit === undefined || limit === null) return amount;
+  const left = BigInt(limit) - BigInt(used);
+  return left <= 0n ? 0n : left < amount ? left : amount;
+}
+
+/** Whether a payment that seemed to fail did go through: a new line to the same account for the same amount. */
+export function settledAs(w: Wallet, before: ReadonlySet<string>, to: string, amount: bigint) {
+  return w.history.find((h) => !before.has(h.id) && (h.kind === 'sent' || h.kind === 'withdrew') && h.amount === amount && (!h.counterparty || h.counterparty === to));
+}
 
 /** Tells the rest of the app that this account can now be paid privately. */
 export const PAYMENTS_OPEN = 'wd-payments-open';
@@ -179,11 +241,11 @@ export interface Activation {
  * test USDC and moves it into the spendable balance, so they can send too.
  */
 export async function activatePayments(account: AccountRow, progress: Progress): Promise<Activation> {
-  progress('Checking the account');
+  progress(STEP.checkOwn);
   if (!(await onChainAccount(account.address))) await register(account, progress);
   let pub = await publicUsdc(account.address);
   if (chain.network === 'testnet' && pub === 0n) {
-    progress('Adding 10 test USDC');
+    progress(STEP.drip);
     let wait = false;
     try {
       await api(`/accounts/${account.address}/faucet`, {});
@@ -199,10 +261,12 @@ export async function activatePayments(account: AccountRow, progress: Progress):
       pub = arrived;
     }
   }
+  // Anything over the month's limit stays public until it can be moved.
+  if (pub > 0n) pub = await movableIn(account.address, pub);
   if (pub > 0n) {
-    progress('Confirm with your passkey to move it into your confidential balance');
+    progress(STEP.moveIn);
     await deposit(account, pub);
-    progress('Confirm with your passkey to make it spendable');
+    progress(STEP.add);
     await merge(account);
   }
   return { funded: pub };
@@ -213,19 +277,18 @@ export const merge = (account: AccountRow) => relay(account, calls.merge(account
 /** Sends a confidential payment. The amount is visible only to the two parties (and, under a warrant, to its authority). */
 export async function send(account: AccountRow, state: WalletState, to: string, amount: bigint, groupKey: string, progress: Progress) {
   guardSpendable(amount, state.spend.v);
-  progress('Checking the accounts');
+  progress(STEP.check);
   const [fromOk, toOk] = await Promise.all([authorized(account.address), authorized(to)]);
-  if (fromOk === false) throw new Error('This account is on the deny list, or its verification was removed, so nothing was sent.');
-  if (toOk === false) throw new Error('That account is on the deny list, or its verification was removed, so nothing was sent.');
+  if (fromOk === false) throw new Error(OWN_BLOCKED);
+  if (toOk === false) throw new Error(THEIRS_BLOCKED);
   const k = await walletKeys(account);
-  progress('Looking up the recipient');
   const recipient = await onChainAccount(to);
-  if (!recipient) throw new Error('that account has not turned on private payments yet. Its holder does that from Home, with their passkey.');
+  if (!recipient) throw new Error(NOT_ON);
   const key = auditorKey(groupKey);
   const built = buildTransfer(k, state, amount, { pvk: pointFromBytes(recipient.pvk), auditorKey: key }, key);
-  progress('Proving the payment (this takes a few seconds)');
+  progress(STEP.encrypt);
   const proof = await (await getProver()).prove('transfer', built.inputs);
-  progress('Confirm with your passkey');
+  progress(STEP.confirm);
   const r = await relay(account, calls.transfer(account.address, to, built.payload, proof));
   return { ...r, next: built.next };
 }
@@ -233,15 +296,15 @@ export async function send(account: AccountRow, state: WalletState, to: string, 
 /** Moves confidential funds back to a public USDC balance (the amount is public). */
 export async function withdraw(account: AccountRow, state: WalletState, to: string, amount: bigint, groupKey: string, progress: Progress) {
   guardSpendable(amount, state.spend.v);
-  progress('Checking the accounts');
+  progress(STEP.check);
   const [fromOk, toOk] = await Promise.all([authorized(account.address), authorized(to)]);
-  if (fromOk === false) throw new Error('This account is on the deny list, or its verification was removed, so nothing was withdrawn.');
-  if (toOk === false) throw new Error('That account is on the deny list, or its verification was removed, so nothing was withdrawn.');
+  if (fromOk === false) throw new Error(OWN_BLOCKED);
+  if (toOk === false) throw new Error(THEIRS_BLOCKED);
   const k = await walletKeys(account);
   const built = buildWithdraw(k, state, amount, auditorKey(groupKey));
-  progress('Proving the withdrawal (this takes a few seconds)');
+  progress(STEP.prove);
   const proof = await (await getProver()).prove('withdraw', built.inputs);
-  progress('Confirm with your passkey');
+  progress(STEP.confirm);
   const r = await relay(account, calls.withdraw(account.address, to, amount, built.payload, proof));
   return { ...r, next: built.next };
 }

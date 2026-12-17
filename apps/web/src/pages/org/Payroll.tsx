@@ -1,199 +1,290 @@
-import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { StrKey } from '@stellar/stellar-sdk';
-import type { WalletState } from '@warrant-desk/sdk';
-import { useCouncil, useDenyList, useOrg } from '../../lib/queries';
-import { useOrgContext } from '../../lib/useOrg';
-import { loadWallet, send, walletKeys } from '../../lib/wallet';
-import { parseUsdc, usdc } from '../../lib/format';
-import { Banner, Empty, ErrorNote, Icon, Lifecycle, Loading, PageHead, Spinner, Stat, Tag, TxLink, useAction } from '../../ui/kit';
+import type { AccountRow } from '../../lib/client';
+import { parseUsdc, plural, usdc, usdcInput, usdcPlain } from '../../lib/format';
+import { useMoney } from '../../lib/money';
+import { useOrg } from '../../lib/queries';
+import { type OrgContext, useOrgContext } from '../../lib/useOrg';
+import { payeeProblem, send, settledAs } from '../../lib/wallet';
+import { Addr, AreaField, Btn, Dialog, Empty, ErrorNote, Failed, Head, Icon, Loading, Note, Table, Tag, TxLink, download, onSubmit, passkeyClosed, useAction } from '../../ui/kit';
+import { HoldNote, MoneyDialogs, type MoneyDialog, MoneyFlow } from '../../ui/money';
+import { NotFound } from '../../ui/shell';
+import { CreateAccount } from './CreateAccount';
 
 interface Line {
   n: number;
   to: string;
   amount: bigint | null;
+  typed: string;
   reference: string;
-  problem?: string;
+  /** What is wrong with the line, and where. */
+  badTo?: string;
+  badAmount?: string;
   status: 'ready' | 'paying' | 'paid' | 'failed';
   tx?: string;
   error?: string;
 }
 
-function parse(text: string): Line[] {
+/** One line of a spreadsheet saved as CSV: commas, semicolons or tabs, with quoted values. */
+function cells(line: string, sep: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quoted) {
+      if (c === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else cur += c;
+    } else if (c === '"') quoted = true;
+    else if (c === sep) { out.push(cur.trim()); cur = ''; }
+    else cur += c;
+  }
+  return [...out, cur.trim()];
+}
+
+function parse(text: string, own: string): Line[] {
   return text
+    .replace(/^﻿/, '')
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter((l) => l && !/^address\s*,/i.test(l))
+    .filter((l) => l && !/^"?address"?\s*[,;\t]/i.test(l))
     .map((l, i) => {
-      const [to = '', amt = '', ...rest] = l.split(',').map((x) => x.trim());
-      let amount: bigint | null = null;
-      let problem: string | undefined;
+      const sep = l.includes('\t') ? '\t' : /^"?[A-Z0-9]*"?;/i.test(l) ? ';' : ',';
+      const [to = '', typed = '', ...rest] = cells(l, sep);
+      const line: Line = { n: i + 1, to, typed, amount: null, reference: rest.filter(Boolean).join(', ').slice(0, 64), status: 'ready' };
+      if (!to) line.badTo = 'The address is missing.';
+      else if (!StrKey.isValidContract(to) && !StrKey.isValidEd25519PublicKey(to)) line.badTo = to.length < 56 ? `${plural(56 - to.length, 'character')} short. Copy the address again.` : 'Not a Stellar address. Copy it again.';
+      else if (to === own) line.badTo = 'This is the account you are paying from.';
       try {
-        amount = parseUsdc(amt);
-        if (amount <= 0n) problem = 'Amount must be positive';
+        const v = parseUsdc(typed);
+        if (v > 0n) line.amount = v;
+        else line.badAmount = 'Must be above zero.';
       } catch {
-        problem = 'Amount is not a number';
+        line.badAmount = typed ? 'Use digits and a point, like 1820.00.' : 'The amount is missing.';
       }
-      if (!StrKey.isValidContract(to) && !StrKey.isValidEd25519PublicKey(to)) problem = 'Not a Stellar address';
-      return { n: i + 1, to, amount, reference: rest.join(',').slice(0, 64), problem, status: 'ready' as const };
+      return line;
     });
 }
 
-/**
- * Pays a list of people from the organization's confidential balance. Each
- * payment is its own proof and passkey confirmation; amounts stay hidden.
- */
-export default function Payroll() {
-  const ctx = useOrgContext();
-  const detail = useOrg(ctx?.org.id ?? '');
-  const council = useCouncil();
-  const deny = useDenyList();
-  const [text, setText] = useState('');
+/** Checks every address against the network, a few at a time. */
+async function checkPayees(lines: Line[]): Promise<Line[]> {
+  const found = new Map<string, string | undefined>();
+  const todo = [...new Set(lines.filter((l) => !l.badTo).map((l) => l.to))];
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let to = todo.pop(); to; to = todo.pop()) found.set(to, await payeeProblem(to, false));
+  }));
+  return lines.map((l) => (l.badTo ? l : { ...l, badTo: found.get(l.to) }));
+}
+
+const csvCell = (v: string) => {
+  // A spreadsheet would run a value that starts like a formula.
+  const safe = /^[=+\-@\t]/.test(v) ? `'${v}` : v;
+  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+};
+
+function Run({ ctx, account }: { ctx: OrgContext; account: AccountRow }) {
+  const m = useMoney(account, ctx.canSign, { autoMove: false });
   const [lines, setLines] = useState<Line[] | null>(null);
-  const [current, setCurrent] = useState<string>('');
-  const parsed = useMemo(() => (text.trim() ? parse(text) : []), [text]);
-  const denied = new Set(deny.data?.accounts.map((a) => a.account) ?? []);
-  const reviewed = parsed.map((l) => (!l.problem && denied.has(l.to) ? { ...l, problem: 'On the deny list' } : l));
-  const total = parsed.reduce((s, l) => s + (l.amount ?? 0n), 0n);
+  const [pasting, setPasting] = useState(false);
+  const [text, setText] = useState('');
+  const [open, show] = useState<MoneyDialog>(null);
+  const [step, setStep] = useState('');
+  const [started, setStarted] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const stop = useRef(false);
+  const before = useRef<Set<string> | null>(null);
+  const file = useRef<HTMLInputElement>(null);
+
+  const load = useAction(async (raw: string) => {
+    const parsed = parse(raw, account.address);
+    if (!parsed.length) throw new Error('There are no payments in this list. Each line needs an address and an amount.');
+    const checked = await checkPayees(parsed);
+    before.current = null;
+    setStarted(false);
+    setLines(checked);
+    setPasting(false);
+  });
+
+  const left = lines?.filter((l) => l.status !== 'paid') ?? [];
+  const bad = lines?.filter((l) => l.badTo || l.badAmount) ?? [];
+  const total = left.reduce((s, l) => s + (l.amount ?? 0n), 0n);
+  const grand = lines?.reduce((s, l) => s + (l.amount ?? 0n), 0n) ?? 0n;
+  const avail = m.wallet?.state.spend.v;
+  const short = avail !== undefined && total > avail;
+  const twice = lines ? lines.length - new Set(lines.map((l) => l.to)).size : 0;
 
   const run = useAction(async () => {
-    const account = ctx!.account!;
-    const k = await walletKeys(account);
-    let state: WalletState = (await loadWallet(account.address, k)).state;
-    if (state.spend.v < total) throw new Error(`the spendable balance is ${usdc(state.spend.v)}, less than the ${usdc(total)} this run needs`);
-    const out: Line[] = parsed.map((l) => ({ ...l }));
-    setLines(out);
+    stop.current = false;
+    setStopping(false);
+    setStarted(true);
+    setStep('Getting ready');
+    const out = lines!.map((l) => ({ ...l }));
+    const put = () => setLines(out.map((l) => ({ ...l })));
+    const fresh = async () => {
+      const w = await m.refresh();
+      if (!w) throw new Error('The latest payments are still settling. Try again in a minute. Nothing will be paid twice.');
+      return w;
+    };
+    let w = await fresh();
+    before.current ??= new Set(w.history.map((h) => h.id));
+    // A payment whose answer was lost may have gone through. Never pay it again.
+    const reconcile = () => {
+      // Lines already paid account for their own entries in the history.
+      const spoken = new Set([...before.current!, ...w.history.filter((h) => out.some((l) => l.tx === h.tx)).map((h) => h.id)]);
+      for (const l of out) {
+        if (l.status !== 'failed' && l.status !== 'paying') continue;
+        const done = settledAs(w, spoken, l.to, l.amount!);
+        if (!done) continue;
+        spoken.add(done.id);
+        Object.assign(l, { status: 'paid', tx: done.tx, error: undefined });
+      }
+    };
+    reconcile();
+    const need = out.filter((l) => l.status !== 'paid').reduce((s, l) => s + l.amount!, 0n);
+    if (w.state.spend.v < need) throw new Error(`You need ${usdc(need)} and have ${usdc(w.state.spend.v)} available.`);
+    for (const l of out) if (l.status !== 'paid') Object.assign(l, { status: 'ready', error: undefined });
+    put();
+    let state = w.state;
     for (const l of out) {
+      if (l.status === 'paid') continue;
+      if (stop.current) break;
       l.status = 'paying';
-      setLines([...out]);
+      put();
       try {
-        const r = await send(account, state, l.to, l.amount!, council.data!.auditorKey!, (s) => setCurrent(`Payment ${l.n} of ${out.length}: ${s}`));
+        const r = await send(account, state, l.to, l.amount!, m.groupKey!, setStep);
         state = r.next;
         Object.assign(l, { status: 'paid', tx: r.hash });
       } catch (e) {
-        Object.assign(l, { status: 'failed', error: (e as Error).message });
+        const closed = passkeyClosed(e);
+        Object.assign(l, { status: 'failed', error: closed ? 'The passkey prompt was closed, so this was not sent.' : (e as Error).message });
+        put();
+        if (closed) break;
+        w = await fresh();
+        reconcile();
+        state = w.state;
       }
-      setLines([...out]);
+      put();
     }
-    setCurrent('');
+    put();
+    setStep('');
+    await m.refresh();
   });
 
-  if (!ctx) return <Empty icon="lock" title="Not a member">You are not a member of this organization.</Empty>;
-  if (detail.isLoading) return <Loading />;
-  const verified = detail.data?.verification.status === 'approved';
-  const invalid = reviewed.filter((l) => l.problem);
-  const ownDenial = ctx.account ? deny.data?.accounts.find((a) => a.account === ctx.account!.address) : undefined;
-  const blocked = !ctx.account
-    ? 'The organization has no account yet.'
-    : ownDenial
-      ? `${ownDenial.reason} Confidential payments are refused until this account is removed from the deny list.`
-      : !ctx.canSign
-      ? 'You can’t sign for the organization’s account yet. The officer who created it can give you access on the organization page.'
-      : !verified
-        ? 'The organization must complete business verification first.'
-        : !council.data?.auditorKey
-          ? 'Payments open once the custodian council is active.'
-          : null;
-  const rows = lines ?? reviewed;
-  const paid = lines?.filter((l) => l.status === 'paid').length ?? 0;
-  const failed = lines?.filter((l) => l.status === 'failed').length ?? 0;
-  const finished = Boolean(lines) && !run.busy;
-  const stage = !parsed.length ? 0 : !lines ? 1 : run.busy ? 2 : 3;
+  useEffect(() => {
+    if (!run.busy) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [run.busy]);
 
-  const download = () => {
-    const csv = ['address,amount_usdc,reference,status,transaction', ...(lines ?? []).map((l) => [l.to, l.amount === null ? '' : (Number(l.amount) / 1e7).toFixed(7), l.reference, l.status, l.tx ?? ''].join(','))].join('\n');
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
-    a.download = 'payroll-run.csv';
-    a.click();
-  };
+  const reset = () => { setLines(null); setText(''); setStarted(false); run.setError(null); load.setError(null); };
+  const paid = lines?.filter((l) => l.status === 'paid').length ?? 0;
+  const now = lines?.find((l) => l.status === 'paying');
+  const save = () => download('payroll-results.csv', ['address,amount_usdc,reference,status,transaction', ...lines!.map((l) => [l.to, l.amount === null ? '' : usdcInput(l.amount), l.reference, l.status === 'paid' ? 'paid' : 'not paid', l.tx ?? ''].map(csvCell).join(','))].join('\n'));
+  const balance = useMemo(() => (avail === undefined ? null : usdcPlain(avail - total)), [avail, total]);
+
+  if (m.hold || m.on === false) {
+    return m.hold ? <HoldNote m={m} /> : (
+      <>
+        <Empty icon="lock" title="Turn on private payments first" action={<Btn kind="pri" onClick={() => show('turnon')}>Turn on</Btn>}>The business does this once. Then it can pay people.</Empty>
+        <MoneyDialogs m={m} open={open} show={show} faucetTo={`/org/${ctx.org.id}/faucet`} />
+      </>
+    );
+  }
+
+  if (!lines) {
+    return (
+      <>
+        <div className="drop" data-tour="upload">
+          <div>
+            <Icon name="file" size={24} /><h3>Add your list</h3>
+            <p>A spreadsheet saved as CSV with three columns: address, amount, reference.</p>
+            <div className="acts">
+              <Btn kind="pri" busy={load.busy} onClick={() => file.current?.click()}>{load.busy ? 'Checking…' : 'Choose a file'}</Btn>
+              <Btn disabled={load.busy} onClick={() => { load.setError(null); setPasting(true); }}>Paste a list</Btn>
+            </div>
+            <input ref={file} type="file" accept=".csv,.txt,text/csv,text/plain" hidden aria-label="Payroll file" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) await load.run(await f.text()); }} />
+          </div>
+          <pre>{'address,amount,reference\nCB7K…4QX2,1640.00,Dec salary\nCDM2…9AFT,1820.00,Dec salary'}</pre>
+        </div>
+        {!pasting && <ErrorNote error={load.error} />}
+        <p className="fine">Nothing is paid until you have checked the list and confirmed. References stay in this browser and in the results file.</p>
+        {pasting && (
+          <Dialog title="Paste a list" sub="One person per line: address, amount, reference." onClose={() => setPasting(false)} busy={load.busy} footer={<><Btn onClick={() => setPasting(false)} disabled={load.busy}>Cancel</Btn><Btn kind="pri" submit="paste" busy={load.busy} disabled={!text.trim()}>{load.busy ? 'Checking…' : 'Check the list'}</Btn></>}>
+            <form id="paste" onSubmit={onSubmit(() => load.run(text))}><AreaField label="List" rows={7} value={text} onChange={setText} placeholder="C…,1640.00,Dec salary" /><ErrorNote error={load.error} /></form>
+          </Dialog>
+        )}
+      </>
+    );
+  }
+
+  const top = run.busy ? <Note tone="info" title={now ? `Paying ${now.n} of ${lines.length}` : 'Getting ready'}>{step && `${step}. `}Keep this page open. If you close it, payments already marked Paid stay paid.</Note>
+    : started && !left.length ? <Note tone="ok" title="Everyone has been paid">{plural(lines.length, 'payment')}, {usdc(grand)}. Each person has been told, without the amount.</Note>
+      : started && paid + lines.filter((l) => l.status === 'failed').length > 0 ? <Note tone="warn" title={`${paid} of ${plural(lines.length, 'person', 'people')} paid`}>The other {left.length === 1 ? 'payment is' : 'payments are'} still in your balance: {usdc(total)}. Nobody already paid will be paid twice.</Note>
+        : bad.length ? <Note tone="bad" title={`${bad.length} of ${plural(lines.length, 'line')} ${bad.length === 1 ? 'needs' : 'need'} fixing`} action={<Btn sm kind="pri" onClick={reset}>Add a corrected list</Btn>}>Correct them in your file and add it again. Nothing has been paid.</Note>
+          : short ? <Note tone="warn" title="Not enough money for this list" action={<Btn sm onClick={() => show('add')}>Add money</Btn>}>You need {usdc(total)} and have {usdc(avail!)} available. Add {usdc(total - avail!)}, or remove some lines.</Note>
+            : twice > 0 && <Note tone="warn" title="Someone is on this list more than once">That is fine if you meant it. Each line is paid separately.</Note>;
+  const ready = !bad.length && left.length > 0 && !short && avail !== undefined;
 
   return (
-    <div className="stack-l">
-      <PageHead title="Payroll" sub="Pay a list of people in confidential USDC. Each recipient sees only their own payment; the chain shows only that payments happened." />
-      {blocked && <Banner tone={ownDenial ? 'bad' : 'warn'} icon={ownDenial ? 'ban' : 'alert'} title={ownDenial ? 'This account is on the deny list' : 'You cannot pay yet'} action={ownDenial ? <Link className="btn sm sec" to="/public/deny-list">Public deny list</Link> : !ctx.account || !verified ? <Link className="btn sm sec" to={`/org/${ctx.org.id}`}>Organization settings</Link> : undefined}>{blocked}</Banner>}
-
-      <section className="card card-p">
-        <Lifecycle
-          steps={[
-            { label: 'Upload', detail: 'CSV or paste', state: stage > 0 ? 'done' : 'now' },
-            { label: 'Review', detail: invalid.length ? `${invalid.length} to fix` : parsed.length ? `${parsed.length} payments` : 'Check every line', state: stage > 1 ? 'done' : stage === 1 ? (invalid.length ? 'stop' : 'now') : 'todo' },
-            { label: 'Pay', detail: 'One passkey confirmation each', state: stage > 2 ? 'done' : stage === 2 ? 'now' : 'todo' },
-            { label: 'Done', detail: finished ? `${paid} paid${failed ? ` · ${failed} failed` : ''}` : 'Download the results', state: finished ? (failed ? 'stop' : 'done') : 'todo' },
-          ]}
-        />
-      </section>
-
-      <div className="split">
-        <section className="card">
-          <div className="card-h"><div className="grow"><h3>Payments</h3><p>One per line: address, amount in USDC, reference. A header line starting with “address” is ignored.</p></div></div>
-          <div className="card-b stack">
-            <textarea
-              id="csv"
-              aria-label="Payments"
-              className="in mono"
-              style={{ minHeight: 180 }}
-              value={text}
-              onChange={(e) => { setText(e.target.value); setLines(null); }}
-              placeholder={'address,amount,reference\nCB…,2500.00,December salary'}
-              disabled={run.busy}
-            />
-            <label className="btn sec" style={{ alignSelf: 'flex-start' }}>
-              <Icon name="upload" size={15} />Upload CSV
-              <input
-                type="file"
-                accept=".csv,text/csv"
-                hidden
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (f) { setText(await f.text()); setLines(null); }
-                }}
-              />
-            </label>
-          </div>
-        </section>
-
-        <aside className="card sticky">
-          <div className="card-h"><h3>Summary</h3></div>
-          <div className="card-b stack">
-            <div className="stats" style={{ gridTemplateColumns: '1fr 1fr' }}>
-              <Stat label="Payments" value={parsed.length} />
-              <Stat label="Total" value={usdc(total)} />
+    <>
+      {top}
+      <Table
+        cols={['Line', 'Pay to', 'Reference', 'Status', 'n:Amount']}
+        rows={lines.map((l) => ({
+          key: l.n,
+          cells: [
+            l.n,
+            <>{l.to ? <Addr id={l.to} /> : ''}{l.badTo && <span className="fe">{l.badTo}</span>}{l.error && <span className="fe">{l.error}</span>}</>,
+            l.reference,
+            l.badTo ? <Tag tone="bad">Fix address</Tag> : l.badAmount ? <Tag tone="bad">Fix amount</Tag>
+              : l.status === 'paid' ? <><Tag tone="ok">Paid</Tag> <TxLink tx={l.tx}>Proof</TxLink></> : l.status === 'failed' ? <Tag tone="bad">Not paid</Tag> : l.status === 'paying' ? <Tag tone="info">Paying</Tag> : <Tag>{run.busy ? 'Waiting' : 'Ready'}</Tag>,
+            l.amount === null ? <><span className="neg">{l.typed || 'Missing'}</span><span className="fe">{l.badAmount}</span></> : usdcPlain(l.amount),
+          ],
+        }))}
+      />
+      <ErrorNote error={run.error} />
+      {run.busy ? <div className="acts"><Btn disabled={stopping} onClick={() => { stop.current = true; setStopping(true); }}>{stopping ? 'Stopping after this payment' : 'Stop after this payment'}</Btn></div>
+        : left.length ? (
+          <div className="bar" data-tour="paybar">
+            <dl>
+              <div><dt>{started ? 'Still to pay' : 'People'}</dt><dd>{left.length}</dd></div>
+              <div><dt>Total</dt><dd>{usdc(total)}</dd></div>
+              <div><dt>Left after</dt><dd>{balance === null ? 'Show your balance first' : short ? <span className="neg">Not enough</span> : balance}</dd></div>
+              <div><dt>Passkey confirmations</dt><dd>{left.length}, one per payment</dd></div>
+            </dl>
+            <div className="acts">
+              {started ? <Btn icon="down" onClick={save}>Save the results</Btn> : <Btn onClick={reset}>Start again</Btn>}
+              {avail === undefined ? <Btn kind="pri" icon="eye" busy={m.busy || m.opening} onClick={m.unlock}>Show balance</Btn>
+                : <Btn kind="pri" icon="finger" first="payroll" disabled={!ready} onClick={() => run.run()}>{started ? `Pay the other ${left.length}` : `Pay ${plural(left.length, 'person', 'people')}`}</Btn>}
             </div>
-            {invalid.length > 0 && <span className="small bad-text row-s"><Icon name="alert" size={14} />{invalid.length} line{invalid.length === 1 ? '' : 's'} to fix before paying</span>}
-            <button className="btn pri lg" disabled={Boolean(blocked) || !parsed.length || invalid.length > 0 || run.busy} onClick={() => run.run()}>
-              {run.busy ? <Spinner /> : <Icon name="send" size={16} />}{run.busy ? 'Paying…' : parsed.length ? `Pay ${parsed.length} ${parsed.length === 1 ? 'person' : 'people'}` : 'Pay'}
-            </button>
-            {run.busy && <span className="small muted">{current || 'Preparing'}. Confirm each payment with your passkey.</span>}
-            {finished && <button className="btn sec" onClick={download}><Icon name="download" size={15} />Download results CSV</button>}
-            <ErrorNote error={run.error} />
           </div>
-        </aside>
-      </div>
+        ) : <div className="acts"><Btn icon="down" onClick={save}>Save the results</Btn><Btn onClick={reset}>New payroll</Btn></div>}
+      <MoneyFlow m={m} k="unlock" />
+      {started && !run.busy && left.length > 0 && <p className="fine"><button type="button" className="lnk" onClick={reset}>Start a new payroll instead</button></p>}
+      <MoneyDialogs m={m} open={open} show={show} faucetTo={`/org/${ctx.org.id}/faucet`} />
+    </>
+  );
+}
 
-      {rows.length > 0 && (
-        <section className="card">
-          <div className="card-h"><div className="grow"><h3>{lines ? 'This run' : 'Preview'}</h3></div></div>
-          <div className="scroll-x">
-            <table className="t">
-              <thead><tr><th>#</th><th>To</th><th>Reference</th><th className="right">Amount</th><th>Status</th></tr></thead>
-              <tbody>
-                {rows.map((l) => (
-                  <tr key={l.n}>
-                    <td className="muted">{l.n}</td>
-                    <td className="mono small">{l.to.length > 12 ? `${l.to.slice(0, 6)}…${l.to.slice(-4)}` : l.to || '—'}</td>
-                    <td>{l.reference || <span className="muted">—</span>}</td>
-                    <td className="right num">{l.amount === null ? '—' : usdc(l.amount)}</td>
-                    <td>
-                      {l.problem ? <Tag tone="bad">{l.problem}</Tag> : l.status === 'paid' ? <span className="row-s"><Tag tone="ok" icon="check">Paid</Tag><TxLink tx={l.tx} /></span> : l.status === 'failed' ? <><Tag tone="bad" icon="x">Failed</Tag><span className="sub">{l.error}</span></> : l.status === 'paying' ? <Tag tone="warn" icon="clock">Paying</Tag> : <Tag>Ready</Tag>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-    </div>
+export default function Payroll() {
+  const ctx = useOrgContext();
+  const detail = useOrg(ctx?.org.id ?? '');
+  if (!ctx) return <NotFound />;
+  const base = `/org/${ctx.org.id}`;
+  const live = ctx.account?.status === 'deployed';
+  const status = detail.data?.verification.status;
+  return (
+    <>
+      <Head title="Payroll" sub="Pay several people in one go. Each person sees only their own amount." />
+      {detail.isPending ? <Loading lines={5} />
+        : !detail.data ? <Failed what="Payroll could not be loaded" retry={() => detail.refetch()} />
+          : !ctx.account ? <CreateAccount ctx={ctx} />
+            : !live ? <Note tone="info" title="The account is being created">This usually takes under a minute.</Note>
+              : !ctx.canSign ? <Empty icon="lock" title="You can’t run payroll for this business" action={<Btn to={`${base}?tab=signing`}>See who can</Btn>}>{ctx.org.role === 'member' ? 'Members can look but not pay. An owner or admin can change this.' : 'You need signing access first. The person who created the account gives it.'}</Empty>
+                : status !== 'approved' ? <Empty icon="doc" title="Payroll opens once the business is verified" action={ctx.isAdmin && <Btn kind="pri" to={`${base}?tab=verify`}>{status === 'pending' ? 'See where it stands' : 'Finish business verification'}</Btn>}>{status === 'pending' ? 'Warrant Desk is checking the registration details now.' : 'Warrant Desk checks the registration details first.'} Single payments from Money already work.</Empty>
+                  : <Run key={ctx.account.address} ctx={ctx} account={ctx.account} />}
+    </>
   );
 }

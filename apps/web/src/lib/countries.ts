@@ -30,3 +30,9 @@ export function countryName(code: string): string {
 export const COUNTRIES: { code: string; name: string }[] = CODES.split(' ')
   .map((code) => ({ code, name: countryName(code) }))
   .sort((a, b) => a.name.localeCompare(b.name));
+
+/** Countries whose English name takes "the" in a sentence. */
+const THE = new Set(['AE', 'BS', 'CD', 'CF', 'CG', 'CZ', 'DO', 'FK', 'GB', 'GM', 'KM', 'KY', 'MH', 'MV', 'NL', 'PH', 'SB', 'SC', 'US', 'VA', 'VG', 'VI']);
+
+/** The name as it reads after "in", "for" or "from". */
+export const theCountry = (code?: string | null): string => `${code && THE.has(code) ? 'the ' : ''}${countryName(code ?? '')}`;

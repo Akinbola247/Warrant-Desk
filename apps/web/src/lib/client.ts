@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 /**
  * The browser side of Warrant Desk: talks to the API (same origin, under
  * `/api`), runs WebAuthn, and signs on-chain calls with the person's passkey.
@@ -105,7 +106,6 @@ export interface Me {
 
 export const sendEmailCode = (email: string) => api<{ sent: boolean }>('/auth/email-code', { email });
 
-/** Creates the person with a new passkey; their account is deployed behind the scenes. */
 // The passkey this browser last used, so the next sign-in can name it and go
 // straight to the fingerprint or face prompt instead of a list of passkeys.
 // Only its public id and the person's name are kept: neither is a secret.
@@ -145,12 +145,28 @@ export function forgetPasskey() {
   }
 }
 
-export async function signUp(input: { name: string; email: string; code: string } | { name: string; invitation: string }) {
-  const { challengeId, options } = await api<{ challengeId: string; options: never }>('/auth/register/options', input);
-  const response = await startRegistration({ optionsJSON: options, overrideCreateOptions: withPrf });
+export interface SignUpStart {
+  name: string;
+  challengeId: string;
+  options: never;
+}
+
+/**
+ * The first half of signing up: proves the email, with its code or with an
+ * invitation, and gets what the passkey is made from. Kept apart from making
+ * the passkey so a wrong code is known at once, and a closed passkey prompt
+ * can be tried again without a new code.
+ */
+export async function startSignUp(input: { name: string; email: string; code: string } | { name: string; invitation: string }): Promise<SignUpStart> {
+  return { name: input.name, ...(await api<{ challengeId: string; options: never }>('/auth/register/options', input)) };
+}
+
+/** Creates the passkey and the person; their account is deployed behind the scenes. */
+export async function finishSignUp(start: SignUpStart) {
+  const response = await startRegistration({ optionsJSON: start.options, overrideCreateOptions: withPrf });
   keepPrf(response.id, response.clientExtensionResults);
-  const out = await api<{ userId: string; account: string }>('/auth/register', { challengeId, response: withoutSecret(response) });
-  remember({ id: response.id, name: input.name, transports: response.response.transports });
+  const out = await api<{ userId: string; account: string }>('/auth/register', { challengeId: start.challengeId, response: withoutSecret(response) });
+  remember({ id: response.id, name: start.name, transports: response.response.transports });
   return out;
 }
 
@@ -265,7 +281,7 @@ async function assert(credentialId: Uint8Array, challenge: Uint8Array, prf = fal
       ...(prf ? { extensions: { prf: { eval: { first: PRF_SALT } } } as AuthenticationExtensionsClientInputs } : {}),
     },
   })) as PublicKeyCredential | null;
-  if (!cred) throw new Error('the passkey prompt was dismissed');
+  if (!cred) throw new Error('The passkey prompt was dismissed');
   return cred;
 }
 
@@ -279,7 +295,7 @@ export async function rootSecret(credentialId: Uint8Array): Promise<Uint8Array> 
   if (known) return known;
   const cred = await assert(credentialId, crypto.getRandomValues(new Uint8Array(32)), true);
   const out = (cred.getClientExtensionResults() as { prf?: { results?: { first?: ArrayBuffer } } }).prf?.results?.first;
-  if (!out) throw new Error('this passkey cannot derive keys (no PRF support); use a passkey from a recent phone, laptop or security key');
+  if (!out) throw new Error('This passkey cannot open a private balance. Use a passkey from a recent phone, laptop or security key.');
   const root = new Uint8Array(out);
   persistRoot(id, root);
   return root;

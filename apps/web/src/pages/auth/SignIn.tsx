@@ -1,9 +1,14 @@
-import { type FormEvent, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { forgetPasskey, rememberedPasskey, signIn } from '../../lib/client';
+import { ApiError, forgetPasskey, rememberedPasskey, signIn } from '../../lib/client';
 import { AuthFrame } from '../../ui/shell';
-import { ErrorNote, Field, Icon, Spinner, useAction } from '../../ui/kit';
+import { Btn, ErrorNote, Lnk, Note, TextField, onSubmit, useAction } from '../../ui/kit';
+
+const closed = (e: unknown) => ((e as { cause?: { name?: string } })?.cause?.name ?? (e as Error)?.name) === 'NotAllowedError';
+
+/** A path inside the app, never another site. */
+const safeNext = (next: string | null) => (next && /^\/(?![/\\])/.test(next) ? next : '/home');
 
 /**
  * Sign-in names the person's passkey up front, so the device asks for a
@@ -17,96 +22,45 @@ export default function SignIn() {
   const [known, setKnown] = useState(rememberedPasskey);
   const [email, setEmail] = useState('');
   const go = useAction(async (by: { email?: string }) => {
-    try {
-      await signIn(by);
-    } catch (e) {
-      // Cancelled, timed out, or the passkey is not on this device: the
-      // browser does not say which, so say what to do in each case.
-      const name = (e as { name?: string; cause?: { name?: string } }).cause?.name ?? (e as { name?: string }).name;
-      if (name === 'NotAllowedError') {
-        throw new Error(
-          known && !by.email
-            ? `Sign-in was cancelled, or this device does not have ${known.name}'s passkey. Try again, or sign in with your email.`
-            : 'Sign-in was cancelled, or no passkey for that email is on this device. Check the email and try again, or use the phone or security key you created your passkey on.',
-        );
-      }
-      throw e;
-    }
+    await signIn(by);
     // Drop what was cached while signed out, including "no one is signed in":
     // the next page must ask afresh, or it bounces straight back here.
     qc.clear();
-    const next = params.get('next');
-    nav(next && next.startsWith('/') ? next : '/home', { replace: true });
+    nav(safeNext(params.get('next')), { replace: true });
   });
-  const button = (label: string) => (
-    <button type="submit" className="btn pri lg block" disabled={go.busy}>
-      {go.busy ? <Spinner /> : <Icon name="fingerprint" size={18} />}
-      {go.busy ? 'Waiting for your fingerprint or face…' : label}
-    </button>
-  );
+  const first = known?.name.split(/\s+/)[0];
+  const problem = !go.error ? null : closed(go.error)
+    ? <Note tone="warn" title="You are not signed in yet">The passkey prompt was closed, or this device does not have the passkey{known ? '' : ' for that email'}. Nothing else happened.</Note>
+    : go.error instanceof ApiError && go.error.status === 401 && known
+      ? <Note tone="warn" title="This passkey is no longer known here">Sign in with your email instead.</Note>
+      : <ErrorNote error={go.error} />;
 
   return (
-    <AuthFrame>
-      <div>
-        <h1>Sign in</h1>
-        <p className="lead">
-          {known ? <>Welcome back, {known.name}. Confirm it is you with this device.</> : 'Welcome back. Enter your email and confirm it is you with this device.'}
-        </p>
-      </div>
+    <AuthFrame aside="Signing in never shows your balance to us">
       {known ? (
-        <form
-          onSubmit={(e: FormEvent) => {
-            e.preventDefault();
-            go.run({});
-          }}
-        >
-          {button(`Continue as ${known.name}`)}
-          <p className="small muted" style={{ marginTop: 12 }}>
-            Not {known.name}?{' '}
-            <button
-              type="button"
-              className="linkbtn"
-              disabled={go.busy}
-              onClick={() => {
-                forgetPasskey();
-                setKnown(null);
-              }}
-            >
-              Sign in as someone else
-            </button>
-          </p>
-        </form>
+        <>
+          <h1>Welcome back, {first}</h1>
+          <p className="sub">Use the fingerprint, face or screen lock on this device.</p>
+          {problem}
+          <Btn kind="pri" wide icon="finger" busy={go.busy} onClick={() => go.run({})}>{go.busy ? 'Waiting for your device…' : `Continue as ${known.name}`}</Btn>
+          <Lnk onClick={() => { if (go.busy) return; forgetPasskey(); setKnown(null); go.setError(null); }}>Use a different account</Lnk>
+        </>
       ) : (
-        <form
-          className="stack"
-          onSubmit={(e: FormEvent) => {
-            e.preventDefault();
-            go.run({ email });
-          }}
-        >
-          <Field label="Email" htmlFor="email">
-            <input
-              id="email"
-              className="in"
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              autoFocus
-            />
-          </Field>
-          {button('Continue')}
-        </form>
+        <>
+          <h1>Sign in</h1>
+          <p className="sub">Enter your email. Then your device will ask for your passkey.</p>
+          {problem}
+          <form onSubmit={onSubmit(() => go.run({ email: email.trim() }))}>
+            <TextField label="Email" type="email" autoComplete="email" placeholder="you@example.com" value={email} onChange={setEmail} required autoFocus />
+            <Btn kind="pri" wide submit busy={go.busy}>{go.busy ? 'Waiting for your device…' : 'Continue'}</Btn>
+          </form>
+        </>
       )}
-      <ErrorNote error={go.error} />
-      <div className="passkey-hint">
-        <Icon name="key" size={16} />
-        <span>Your phone, laptop or security key confirms it is you with your fingerprint, face or PIN. There is no password, so there is nothing to phish.</span>
-      </div>
-      <p className="small muted">
-        New here? <Link to="/signup">Open an account</Link>. Invited by your organization? Use the link in the invitation email.
-      </p>
+      <details>
+        <summary>My passkey is not on this device</summary>
+        <p>Passkeys saved to your phone or computer account appear on every device signed in to it. Sign in there first, or choose “use a phone” in your device’s prompt. If the passkey lived on one device that is gone, the account cannot be opened again.</p>
+      </details>
+      <p className="alt">New here? <Lnk to="/signup">Create an account</Lnk>. Invited by an organization? Open the link in that email.</p>
     </AuthFrame>
   );
 }

@@ -1,242 +1,246 @@
-import { type ReactNode, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { type ReactNode, useRef, useState } from 'react';
 import { StrKey } from '@stellar/stellar-sdk';
 import { useQueryClient } from '@tanstack/react-query';
+import { read } from '@warrant-desk/chain';
+import { api, chain } from '../../lib/client';
+import { theCountry } from '../../lib/countries';
+import { REFUSAL_REASONS } from '../../lib/describe';
+import { isoDay, plural, sha256Hex, short, unixDate } from '../../lib/format';
+import { type Refusal, useCouncil } from '../../lib/queries';
 import { fileWarrant } from '../../lib/registry';
-import { scopeRule } from '../../lib/scope';
-import { useCouncil, useRules } from '../../lib/queries';
 import { useOrgContext } from '../../lib/useOrg';
-import { isoDay, sha256Hex, short } from '../../lib/format';
-import { Banner, Country, Empty, ErrorNote, Field, Icon, Meter, Note, PageHead, Spinner, useAction } from '../../ui/kit';
-import { AccreditationProgress, useAccreditation } from './Warrants';
-import { KIND_LABEL } from '../../ui/warrant';
+import { useAllowed, useApproval } from '../../ui/approval';
+import { Btn, Checks, ErrorNote, Head, Icon, KV, Loading, Note, Options, Sec, Term, TextField, Track, onSubmit, useAction } from '../../ui/kit';
+import { NotFound } from '../../ui/shell';
+import { KIND_LABEL, Paper } from '../../ui/warrant';
 
-const KIND_INDEX = { tax_authority: 0, financial_regulator: 1, court: 2, law_enforcement: 3 } as const;
-
-export const REFUSAL_REASONS: Record<number, string> = {
-  1: 'Your authority is not accredited',
-  2: 'Your authority is suspended',
-  3: 'That account is not a verified Warrant Desk account',
-  4: 'That account is outside your jurisdiction',
-  5: 'Your kind of authority may not file in that country',
-  6: 'The period is invalid (it must end no later than today)',
-  7: 'The period is longer than the rules allow',
-  8: 'The sealing period is longer than the rules allow',
-  9: 'Only a sealed warrant may have a sealing period',
-  10: 'A sealed warrant must have a sealing period',
-  11: 'No legal instrument was attached',
-  12: 'The network is not active yet',
-};
-
+const STEPS = ['Account', 'Dates', 'Legal document', 'Telling the holder', 'Review'];
 const day = (iso: string) => Math.floor(Date.parse(`${iso}T00:00:00Z`) / 1000);
+const shown = (iso: string) => (iso ? new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${iso}T00:00:00Z`)) : '');
 
-function Check({ ok, wait, children, detail }: { ok: boolean; wait?: boolean; children: ReactNode; detail?: ReactNode }) {
-  const cls = ok ? 'pass' : wait ? 'wait' : 'fail';
-  return (
-    <li className={cls}>
-      <Icon name={ok ? 'checkCircle' : wait ? 'clock' : 'xCircle'} size={16} />
-      <span className="grow">{children}{detail && <span>{detail}</span>}</span>
-    </li>
-  );
-}
+/** What to do about each reason the network gives. */
+const ADVICE: Record<number, string> = {
+  1: 'The custodians have to approve your authority first.',
+  2: 'Filing again needs a new vote by the custodians.',
+  3: 'Warrants can only be filed about verified accounts, because the country decides which rules apply.',
+  4: 'An authority in that country would have to file.',
+  5: 'Read the rules for the country to see which authorities may file there.',
+  6: 'Check the two dates.',
+  7: 'Ask for a shorter period.',
+  8: 'Choose an earlier date for telling the holder.',
+  12: 'Try again when all three are in place.',
+};
 
 export default function NewWarrant() {
   const ctx = useOrgContext();
-  const nav = useNavigate();
   const qc = useQueryClient();
-  const rules = useRules();
   const council = useCouncil();
-  const acc = useAccreditation(ctx?.account?.address);
+  const a = useApproval(ctx?.account?.address);
+  const { rule, loading } = useAllowed(a.requester);
   const today = isoDay();
+  const file = useRef<HTMLInputElement>(null);
+  const [step, setStep] = useState(0);
+  const [bad, setBad] = useState<Record<string, string>>({});
   const [subject, setSubject] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState(today);
-  const [sealed, setSealed] = useState(false);
-  const [embargo, setEmbargo] = useState(30);
+  const [doc, setDoc] = useState<{ name: string; hash: string } | null>(null);
   const [reference, setReference] = useState('');
-  const [doc, setDoc] = useState<{ name: string; size: number; hash: string } | null>(null);
-  const [refused, setRefused] = useState<string | null>(null);
+  const [later, setLater] = useState(false);
+  const [days, setDays] = useState('30');
+  const [filed, setFiled] = useState<number | null>(null);
+  const [refused, setRefused] = useState<{ code?: number } | null>(null);
 
-  const rule = useMemo(
-    () => (acc.requester ? scopeRule(rules.data, acc.requester.country, KIND_INDEX[acc.requester.kind]) : undefined),
-    [acc.requester, rules.data],
-  );
+  const country = a.requester?.country ?? '';
+  const who = subject.trim();
+  const count = from && to ? Math.round((day(to) - day(from)) / 86_400) + 1 : 0;
+  const max = rule?.max_window_days ?? 0;
+  const hold = rule?.max_embargo_days ?? 0;
+  const wait = Number(days);
+  const due = later && wait > 0 ? unixDate(Math.floor(Date.now() / 1000) + wait * 86_400) : '';
+
+  /** Everything the network will check, checked here first, because a refusal is public. */
+  const check = useAction(async () => {
+    const e: Record<string, string> = {};
+    if (step === 0) {
+      if (!StrKey.isValidContract(who) && !StrKey.isValidEd25519PublicKey(who)) e.subject = 'Enter the complete address: 56 characters, starting with C or G.';
+      else {
+        // Not verified reads as nothing; a check that could not be made is left to the contract.
+        const c = await read<string | null | undefined>(chain, chain.contracts.policy, 'country_of', { account: who }).catch(() => false as const);
+        if (c === null || c === undefined) e.subject = 'This account is not verified, so a warrant cannot be filed about it.';
+        else if (c && c !== country) e.subject = `This account was verified in ${theCountry(c)}. You can only file about accounts verified in ${theCountry(country)}.`;
+      }
+    } else if (step === 1) {
+      if (!from || !to) e.dates = 'Choose both dates.';
+      else if (count < 1) e.dates = 'The first date must come before the last date.';
+      else if (to > today) e.dates = 'The last date cannot be in the future.';
+      else if (count > max) e.dates = `That is ${count} days. Your authority can ask for at most ${max}.`;
+    } else if (step === 2) {
+      if (!doc) e.doc = 'Choose the signed legal document.';
+      if (reference.trim().length < 2) e.reference = 'Enter a reference of at least 2 characters.';
+    } else if (step === 3 && later && !(Number.isInteger(wait) && wait >= 1 && wait <= hold)) e.days = `Enter between 1 and ${hold} days.`;
+    setBad(e);
+    if (!Object.keys(e).length) setStep(step + 1);
+  });
 
   const submit = useAction(async () => {
     setRefused(null);
     const now = Math.floor(Date.now() / 1000);
     const r = await fileWarrant(ctx!.account!, {
-      subject: subject.trim(),
-      sealed,
-      from: day(from),
-      to: Math.min(day(to) + 86400, now - 60),
-      embargoDays: sealed ? embargo : 0,
-      docHashHex: doc!.hash,
-      reference: reference.trim(),
+      subject: who, sealed: later, from: day(from), to: Math.min(day(to) + 86_400, now - 60), embargoDays: later ? wait : 0, docHashHex: doc!.hash, reference: reference.trim(),
     });
     await qc.invalidateQueries({ queryKey: ['warrants'] });
-    if (r.filed !== undefined) nav(`/org/${ctx!.org.id}/warrants/${r.filed}`);
-    else {
-      await qc.invalidateQueries({ queryKey: ['refusals'] });
-      const list = (await qc.fetchQuery({ queryKey: ['refusals'] })) as { refusals: { id: number; code: number; byNode: boolean }[] } | undefined;
+    if (r.filed !== undefined) return setFiled(r.filed);
+    // The reason is on the public record, a few seconds after the refusal itself.
+    for (let i = 0; i < 5; i++) {
+      const list = await api<{ refusals: Refusal[] }>('/public/refusals').catch(() => undefined);
+      if (list) qc.setQueryData(['refusals'], list);
       const code = list?.refusals.find((x) => !x.byNode && x.id === r.refused)?.code;
-      setRefused(code ? REFUSAL_REASONS[code] ?? `Refused (code ${code})` : 'The registry refused the filing; the reason is on the public refusals list.');
+      if (code) return setRefused({ code });
+      await new Promise((res) => setTimeout(res, 2000));
     }
+    setRefused({});
   });
 
-  if (!ctx) return <Empty icon="lock" title="Not a member">You are not a member of this organization.</Empty>;
+  if (!ctx) return <NotFound />;
   const base = `/org/${ctx.org.id}`;
-  const blocked: ReactNode = !ctx.account
-    ? 'Create the organization account first.'
-    : !ctx.canSign
-      ? 'You can’t sign for this account yet. The officer who created it can give you access on the organization page.'
-      : !acc.requester
-        ? <AccreditationProgress pending={acc.pending} />
-        : acc.requester.status !== 'active'
-          ? 'Your authority is suspended.'
-          : council.data?.phase === 'forming'
-            ? 'The custodian council is still forming.'
-            : null;
-  const validSubject = StrKey.isValidEd25519PublicKey(subject.trim()) || StrKey.isValidContract(subject.trim());
-  const windowDays = from && to ? Math.round((day(to) - day(from)) / 86400) + 1 : 0;
-  const periodOk = Boolean(from && to && from <= to && to <= today && (!rule || windowDays <= rule.max_window_days));
-  const sealOk = !sealed || (embargo > 0 && Boolean(rule?.max_embargo_days) && embargo <= (rule?.max_embargo_days ?? 0));
-  const refOk = reference.trim().length >= 2;
-  const ready = !blocked && validSubject && periodOk && doc && refOk && sealOk && Boolean(rule);
-  const missing = [
-    blocked ? 'Authority not ready to file (see the banner)' : null,
-    !acc.loading && !Boolean(rule) && !blocked ? 'No filing rules for this country yet' : null,
-    subject.trim() && !validSubject ? 'Account address is not valid' : !subject.trim() ? 'Enter the account address' : null,
-    !from ? 'Set the From date' : !periodOk ? 'Fix the period (must end today or earlier, within the allowed window)' : null,
-    !doc ? 'Attach the legal instrument (any PDF or file)' : null,
-    !refOk ? 'Enter a reference of at least 2 characters' : null,
-    sealed && !sealOk ? 'Seal days are outside what your rules allow' : null,
-  ].filter(Boolean) as string[];
+  const back: [string, string] = ['Warrants', `${base}/warrants`];
 
-  return (
-    <div className="stack-l">
-      <PageHead
-        crumb={<Link className="crumb" to={`${base}/warrants`}><Icon name="back" size={14} />Warrants</Link>}
-        title="File a warrant"
-        sub="The filing, the period and the hash of your legal instrument are published on Stellar. The instrument itself never leaves this device."
-      />
-      {blocked && <Banner tone="warn" icon="alert" title="You cannot file yet">{blocked}</Banner>}
+  if (a.loading || council.isPending || (a.requester && loading)) return <><Head title="File a warrant" back={back} /><Loading lines={6} /></>;
 
-      <form
-        className="split"
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit.run();
-        }}
-      >
-        <div className="card">
-          <div className="form-sec">
-            <div className="intro"><h4><span className="n">1</span>Account</h4><p>The one account this warrant covers, as named in your legal instrument.</p></div>
-            <div className="stack-s">
-              <Field label="Stellar address" htmlFor="subject" error={subject && !validSubject ? 'That is not a Stellar address.' : undefined} help="Starts with C (smart account) or G.">
-                <input id="subject" className={`in mono${subject && !validSubject ? ' invalid' : ''}`} value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="C… or G…" spellCheck={false} autoComplete="off" />
-              </Field>
-            </div>
-          </div>
+  const stop: [string, string, ReactNode?] | null = !ctx.account ? ['Create the authority’s account first', 'Custodians approve that account. Then it can file.', <Btn sm kind="pri" to={base}>Open Organization</Btn>]
+    : !a.requester ? ['Your authority is not approved to file yet', 'Custodians vote on every authority. The Warrants page shows where that stands.', <Btn sm to={back[1]}>See where it stands</Btn>]
+      : a.requester.status !== 'active' ? ['Your authority can’t file right now', 'It is suspended. The reason is on the public record. Filing again needs a new vote by the custodians.', <Btn sm to={back[1]}>Back to warrants</Btn>]
+        : !ctx.canSign ? ['You can look, but not file', 'You need signing access. The person who created the authority’s account can give it to you.', <Btn sm to={`${base}?tab=signing`}>See who can sign</Btn>]
+          : council.data?.phase === 'forming' ? ['Warrants cannot be decided yet', 'Three custodians must be in place first.', <Btn sm to="/public/council">See the custodians</Btn>]
+            : !rule ? [`There are no rules for ${theCountry(country)} yet`, 'Until the custodians agree on them, every filing would be turned away in public.', <Btn sm to="/public/rules">See the rules</Btn>] : null;
+  if (stop && filed === null) return <><Head title="File a warrant" back={back} /><Note tone="warn" title={stop[0]} action={stop[2]}>{stop[1]}</Note></>;
 
-          <div className="form-sec">
-            <div className="intro"><h4><span className="n">2</span>Period</h4><p>Only transactions in this window can be disclosed. It must end no later than today.</p></div>
-            <div className="stack-s">
-              <div className="grid2">
-                <Field label="From" htmlFor="from"><input id="from" type="date" className="in" value={from} max={to || today} onChange={(e) => setFrom(e.target.value)} /></Field>
-                <Field label="To (inclusive)" htmlFor="to"><input id="to" type="date" className="in" value={to} max={today} onChange={(e) => setTo(e.target.value)} /></Field>
-              </div>
-              {windowDays > 0 && rule && (
-                <div className="stack-xs">
-                  <Meter value={windowDays} max={rule.max_window_days} tone={windowDays > rule.max_window_days ? 'bad' : undefined} />
-                  <span className={`xs ${windowDays > rule.max_window_days ? 'bad-text' : 'muted'}`}>{windowDays} of {rule.max_window_days} days allowed for your kind of authority</span>
-                </div>
-              )}
-            </div>
-          </div>
+  if (filed !== null) {
+    return (
+      <>
+        <Head title={`Warrant #${filed} is filed`} sub="It is on the public record now. The custodians are being emailed." back={back} />
+        <Track steps={[{ title: 'Filed', detail: 'Just now', state: 'done' }, { title: 'Custodians decide', detail: 'Two of three must approve', state: 'now' }, { title: 'You open the records', detail: `Within ${plural(rule?.expiry_days ?? 0, 'day')} of approval`, state: 'todo' }]} />
+        <Checks items={[
+          ['warn', 'Send the signed document to the custodians now', 'Warrant Desk does not store it. They compare your copy with the fingerprint before they vote.'],
+          later ? ['warn', `Notice to the holder is due ${due}`, 'Keep a note of the account address: you need it to open the records. If you never open them, you have to tell the holder yourself from the warrant’s page.'] : ['ok', 'The holder is being told', 'They can see the warrant but not stop it.'],
+          ['ok', 'Use this same passkey to open the records', 'Only the officer who filed can open them. We will email you when custodians approve or refuse.'],
+        ]} />
+        <div className="acts"><Btn kind="pri" to={`${back[1]}/${filed}`}>See the warrant</Btn><Btn to={back[1]}>Back to warrants</Btn></div>
+      </>
+    );
+  }
+  if (refused) {
+    return (
+      <>
+        <Head title="The network turned this warrant away" back={back} />
+        <Note tone="bad" title={refused.code ? REFUSAL_REASONS[refused.code] ?? `Reason code ${refused.code}` : 'The reason is on the public list of refusals'}>{(refused.code && ADVICE[refused.code]) || 'Change the warrant and try again.'}</Note>
+        <p>This refusal is now on the public record, with your authority’s name and the reason. The account holder was not told.</p>
+        <Sec title="Other reasons a filing can be turned away" sub="The form checks these before you sign. This page appears only if something changed in between.">
+          <ul className="dots-l">{Object.entries(REFUSAL_REASONS).filter(([c]) => Number(c) !== refused.code).map(([c, t]) => <li key={c}>{t}</li>)}</ul>
+        </Sec>
+        <div className="acts"><Btn kind="pri" onClick={() => { setRefused(null); setStep(0); }}>Change the warrant</Btn><Btn to="/public/refusals">See the public refusals</Btn></div>
+      </>
+    );
+  }
 
-          <div className="form-sec">
-            <div className="intro"><h4><span className="n">3</span>Legal instrument</h4><p>Court order, tax notice or production order. Only its SHA-256 is published; the file never leaves this device. Send custodians a copy through your secure channel so they can match the hash when they review.</p></div>
-            <div className="stack-s">
-              <Field label="Document" htmlFor="doc">
-                <input
-                  id="doc"
-                  type="file"
-                  className="in"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    setDoc(f ? { name: f.name, size: f.size, hash: await sha256Hex(new Uint8Array(await f.arrayBuffer())) } : null);
-                  }}
-                />
-              </Field>
-              {doc && (
-                <div className="hash row-s" style={{ flexWrap: 'nowrap' }}>
-                  <Icon name="docCheck" size={15} color="var(--ok)" />
-                  <span className="grow"><b style={{ fontFamily: 'var(--sans)', fontWeight: 500 }}>{doc.name}</b> · sha256 {short(doc.hash, 12, 8)}</span>
-                </div>
-              )}
-              <Field label="Your reference" htmlFor="ref" help="Case or file number. Published.">
-                <input id="ref" className="in" value={reference} onChange={(e) => setReference(e.target.value)} maxLength={64} placeholder="e.g. HMRC/2026/00412" />
-              </Field>
-            </div>
-          </div>
-
-          <div className="form-sec">
-            <div className="intro"><h4><span className="n">4</span>Holder notice</h4><p>The holder is told the moment you file, unless your rules allow a seal.</p></div>
-            <div className="stack-s">
-              <label className="choice">
-                <input type="radio" name="seal" checked={!sealed} onChange={() => setSealed(false)} />
-                <div className="stack-xs"><b>Notify the holder now</b><span className="small muted">The account is named on the public log and its holder is told by email.</span></div>
-              </label>
-              <label className="choice" style={!rule?.max_embargo_days ? { opacity: 0.6 } : undefined}>
-                <input type="radio" name="seal" checked={sealed} disabled={!rule?.max_embargo_days} onChange={() => setSealed(true)} />
-                <div className="stack-xs">
-                  <b>Seal the account for a limited time</b>
-                  <span className="small muted">{rule?.max_embargo_days ? `The filing is public at once, but the account is hidden and its holder not told until the seal ends (at most ${rule.max_embargo_days} days).` : 'Not allowed for your kind of authority in your country.'}</span>
-                </div>
-              </label>
-              {sealed && (
-                <Field label="Seal for (days)" htmlFor="embargo" error={!sealOk ? `Between 1 and ${rule?.max_embargo_days} days.` : undefined}>
-                  <input id="embargo" type="number" className="in" style={{ maxWidth: 160 }} min={1} max={rule?.max_embargo_days || 3660} value={embargo} onChange={(e) => setEmbargo(Number(e.target.value))} />
-                </Field>
-              )}
-            </div>
-          </div>
+  const set = (fn: (v: string) => void, key: string) => (v: string) => { fn(v); setBad((b) => ({ ...b, [key]: '' })); };
+  const kind = KIND_LABEL[a.requester!.kind];
+  const pages = [
+    () => (
+      <>
+        <h2>Whose records do you need?</h2>
+        <TextField label="Account address" mono placeholder="C…" value={subject} onChange={set(setSubject, 'subject')} error={bad.subject} help={`One account per warrant. It must belong to someone verified in ${theCountry(country)}.`} />
+      </>
+    ),
+    () => (
+      <>
+        <h2>Which dates?</h2>
+        <p>Both days are included. Ask for no more than the legal document covers.</p>
+        <div className="two">
+          <TextField label="From" type="date" value={from} maxDate={to || today} onChange={set(setFrom, 'dates')} />
+          <TextField label="To" type="date" value={to} maxDate={today} min={from || undefined} onChange={set(setTo, 'dates')} />
         </div>
-
-        <aside className="stack sticky">
-          <section className="card">
-            <div className="card-h"><div className="grow"><h3>Before you file</h3><p>The registry enforces every rule below on-chain.</p></div></div>
-            <div className="card-b" style={{ paddingTop: 4, paddingBottom: 4 }}>
-              <ul className="checklist">
-                <Check ok={acc.requester?.status === 'active'} detail={acc.requester ? `${KIND_LABEL[acc.requester.kind]} · ${acc.requester.country}` : undefined}>Accredited authority</Check>
-                <Check ok={Boolean(rule)} wait={rules.isLoading} detail={rule ? `Period up to ${rule.max_window_days} days · approval lasts ${rule.expiry_days} days` : 'No rules for your country yet: filings would be refused'}>Rules in force</Check>
-                <Check ok={validSubject} wait={!subject}>Account address</Check>
-                <Check ok={periodOk} wait={!from}>Period within the rules</Check>
-                <Check ok={Boolean(doc)} wait={!doc}>Instrument hashed</Check>
-                <Check ok={refOk} wait={!reference}>Reference</Check>
-                {sealed && <Check ok={sealOk}>Sealing allowed</Check>}
-              </ul>
-            </div>
-            <div className="card-f stack-s" style={{ color: 'var(--text-2)' }}>
-              <span className="small row-s"><Icon name="fingerprint" size={15} color="var(--brand)" />You confirm twice with your passkey: once to derive this warrant’s private delivery key, once to sign the filing.</span>
-              <button className="btn pri block" disabled={!ready || submit.busy}>
-                {submit.busy ? <Spinner /> : <Icon name="scale" size={16} />} {submit.busy ? 'Filing on Stellar…' : 'File the warrant'}
-              </button>
-              {!ready && missing.length > 0 && (
-                <span className="small bad-text">{missing[0]}{missing.length > 1 ? ` · ${missing.length - 1} more in the checklist` : ''}</span>
-              )}
-            </div>
-          </section>
-          {acc.requester && (
-            <Note tone="mut" icon="globe" title="Jurisdiction">
-              {acc.requester.name} may file against verified accounts in <Country code={acc.requester.country} /> only. The registry checks the account’s country on-chain.
-            </Note>
-          )}
-          <ErrorNote error={submit.error} />
-          {refused && <Note tone="bad" title="The registry refused this filing">{refused}. The refusal is on the public record.</Note>}
-        </aside>
-      </form>
-    </div>
+        <div className="meter wide"><span>{plural(Math.max(0, count), 'day')}</span><i><em className={count > max ? 'over' : ''} style={{ width: `${Math.min(100, Math.max(0, (count / max) * 100))}%` }} /></i><span>{max} allowed</span></div>
+        {bad.dates && <p className="fe" role="alert"><Icon name="alert" size={15} />{bad.dates}</p>}
+      </>
+    ),
+    () => (
+      <>
+        <h2>What gives you the right to ask?</h2>
+        <div className="pick">
+          <Icon name={doc ? 'doc' : 'file'} size={22} />
+          <div><b>{doc?.name ?? 'The signed order or notice'}</b><span>{doc ? <>Fingerprint <code title={doc.hash}>{short(doc.hash, 12, 8)}</code></> : <>The file stays on your computer. Only its <Term k="print">fingerprint</Term> is published.</>}</span></div>
+          <Btn sm onClick={() => file.current?.click()}>{doc ? 'Change' : 'Choose file'}</Btn>
+          <input
+            ref={file} type="file" hidden aria-label="Signed legal document"
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              setDoc({ name: f.name, hash: await sha256Hex(new Uint8Array(await f.arrayBuffer())) });
+              setBad((b) => ({ ...b, doc: '' }));
+            }}
+          />
+        </div>
+        {bad.doc && <p className="fe" role="alert"><Icon name="alert" size={15} />{bad.doc}</p>}
+        <TextField label="Your reference" placeholder="For example TFS-2026-0201" max={64} value={reference} onChange={set(setReference, 'reference')} error={bad.reference} help="This is published. Do not include anyone’s name or personal details." />
+        <Note tone="info" title="Send the document to the custodians yourself">Warrant Desk does not store it. Custodians compare your copy with the fingerprint before they vote.</Note>
+      </>
+    ),
+    () => (
+      <>
+        <h2>When should the account holder be told?</h2>
+        {hold ? (
+          <Options
+            label="When the holder is told" value={later ? 'later' : 'now'} onChange={(v) => setLater(v === 'later')}
+            options={[['now', 'As soon as I file', 'The usual choice. The account address is public.'], ['later', 'Later, by a set date', `Only if telling them now would harm the inquiry. Up to ${hold} days for your authority.`]]}
+          />
+        ) : <Note tone="info" title="The holder is told as soon as you file">Your kind of authority may not delay this in {theCountry(country)}. The account address is public.</Note>}
+        {later && (
+          <>
+            <TextField label="Tell them after" mode="numeric" unit="days" value={days} onChange={(v) => set(setDays, 'days')(v.replace(/\D/g, ''))} error={bad.days} />
+            <p className="fine">{due && `That is ${due}. `}Until then the public sees the warrant, but not whose account it is.</p>
+          </>
+        )}
+      </>
+    ),
+    () => (
+      <>
+        <h2>Check before you file</h2>
+        <KV rows={[['Account', <code>{who}</code>], ['Dates', `${shown(from)} to ${shown(to)}, ${plural(count, 'day')}`], ['Document', doc?.name], ['Reference', reference.trim()], ['Holder is told', later ? `Due ${due}` : 'When you file']]} />
+        <h3>What happens when you file</h3>
+        <Checks items={[
+          ['ok', 'The warrant appears on the public record at once', later ? 'With the account hidden.' : 'Including the account address.'],
+          ['ok', 'Custodians are asked to decide', 'Two of three must approve.'],
+          ['warn', 'A filing cannot be deleted', 'You can withdraw it before a decision, but the record stays.'],
+        ]} />
+        {submit.busy && <Note tone="info" title="Filing on the public record">Confirm with your passkey each time your device asks, at most twice. Then wait a few seconds for Stellar.</Note>}
+        <ErrorNote error={submit.error} />
+      </>
+    ),
+  ];
+  const last = step === STEPS.length - 1;
+  return (
+    <>
+      <Head title="File a warrant" back={back} />
+      <ol className="mini" aria-label={`Step ${step + 1} of ${STEPS.length}`}>{STEPS.map((s, i) => <li key={s} className={i < step ? 'done' : i === step ? 'now' : ''}>{s}</li>)}</ol>
+      <div className="split rev">
+        <form className="q" onSubmit={onSubmit(() => !last && check.run())}>
+          {pages[step]()}
+          <ErrorNote error={check.error} />
+          <div className="acts">
+            {step > 0 && <Btn disabled={submit.busy} onClick={() => { setBad({}); submit.setError(null); setStep(step - 1); }}>Back</Btn>}
+            {last ? <Btn key="file" kind="pri" icon="finger" first="file" busy={submit.busy} onClick={() => submit.run()}>{submit.busy ? 'Filing…' : 'File warrant'}</Btn> : <Btn key="next" kind="pri" submit busy={check.busy}>{check.busy ? 'Checking…' : 'Continue'}</Btn>}
+          </div>
+        </form>
+        <div>
+          <p className="fine">What the public and the custodians will read</p>
+          <Paper
+            authority={a.requester!.name} kind={kind} from={shown(from)} to={from ? shown(to) : ''} days={count > 0 ? count : undefined} reference={reference.trim()} docHash={doc?.hash}
+            account={later ? <span className="hid"><Icon name="lock" size={15} />an account that is hidden for now</span> : <code>{who || '…'}</code>} told={later ? (due ? `Due ${due}` : '…') : 'When filed'}
+          />
+        </div>
+      </div>
+    </>
   );
 }
