@@ -1,7 +1,9 @@
 /**
- * A prompt for accounts that were created before private payments turned on
- * with the account. It appears on any signed-in page until the holder
- * publishes the encryption key, or asks to be reminded on the next visit.
+ * A prompt for the personal account when it was created before private
+ * payments turned on with it. Sending and receiving use that account.
+ * Organization accounts are left alone. It appears on any signed-in page
+ * until the holder publishes the encryption key, or asks to be reminded
+ * on the next visit.
  *
  * Once signing finishes, that account is remembered for the rest of the
  * browser session. A chain read can still come back empty for a moment, and
@@ -59,12 +61,11 @@ function postpone() {
   }
 }
 
-/** Accounts this person created and can still open, personal account first. */
+/** The personal account this person can still open. Organization accounts are not offered. */
 export function accountsNeedingPayments(accounts: AccountRow[], passkeyIds: string[], skip: Set<string>, denied: Set<string>): AccountRow[] {
-  const personal = accounts.filter((a) => a.org_id === null);
-  const rest = accounts.filter((a) => a.org_id !== null);
-  return [...personal, ...rest].filter((a) =>
-    a.status === 'deployed'
+  return accounts.filter((a) =>
+    a.org_id === null
+    && a.status === 'deployed'
     && !a.rules
     && passkeyIds.includes(a.credential_id)
     && !skip.has(a.address)
