@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./threshold": "./src/threshold.ts",
+    "./files": "./src/files.ts",
     "./circuits/*": "./circuits/*"
   },
   "scripts": {
