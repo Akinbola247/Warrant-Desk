@@ -46,6 +46,7 @@ export type ArchiveListener = (events: ChainEvent[]) => Promise<void>;
 export class Archive {
   private readonly server: rpc.Server;
   private readonly contracts: string[];
+  private readonly covers: string;
   private stopped = false;
 
   constructor(
@@ -55,29 +56,33 @@ export class Archive {
   ) {
     this.server = rpcServer(chain);
     this.contracts = [chain.contracts.token, chain.contracts.policy, chain.contracts.registry];
+    this.covers = this.contracts.join(',');
+  }
+
+  /** Where to read from: the saved position, if it was saved for these contracts. */
+  private async position(): Promise<{ cursor: string } | { startLedger: number }> {
+    const state = (await this.db.query('select cursor, contracts from sync_state where stream = $1', [STREAM])).rows[0];
+    if (state?.cursor && state.contracts === this.covers) return { cursor: state.cursor };
+    const { oldestLedger } = await this.server.getHealth();
+    if (oldestLedger <= this.chain.startLedger) return { startLedger: this.chain.startLedger };
+    // Events older than the RPC window are gone from RPC.
+    const gap = `archive start ledger ${this.chain.startLedger} is older than RPC retention (${oldestLedger})`;
+    if (state?.cursor && state.contracts === null) {
+      // Saved before positions named their contracts: it may well be complete, so keep serving it.
+      console.error(`${gap}; continuing from a position that may have missed this deployment's first events`);
+      return { cursor: state.cursor };
+    }
+    // Otherwise the archive would start with a hole. Refuse rather than serve partial history.
+    throw new Error(`${gap}; backfill from a full-history source first`);
   }
 
   /** Catches up to the RPC's latest ledger. Returns how many events were stored. */
   async sync(): Promise<number> {
-    const state = (await this.db.query('select cursor, ledger from sync_state where stream = $1', [STREAM])).rows[0];
-    let from: { cursor: string } | { startLedger: number };
-    if (state?.cursor) {
-      from = { cursor: state.cursor };
-    } else {
-      const health = await this.server.getHealth();
-      if (health.oldestLedger > this.chain.startLedger) {
-        // Events older than the RPC window are gone from RPC; the archive
-        // would start with a hole. Refuse rather than serve partial history.
-        throw new Error(
-          `archive start ledger ${this.chain.startLedger} is older than RPC retention (${health.oldestLedger}); ` +
-            'backfill from a full-history source first',
-        );
-      }
-      from = { startLedger: this.chain.startLedger };
-    }
+    const from = await this.position();
     let stored = 0;
     for await (const page of scanEvents(this.server, this.contracts, from)) {
       const withPayload = await Promise.all(page.events.map((e) => this.payloadFor(e)));
+      const fresh: ChainEvent[] = [];
       await inTx(this.db, async (tx) => {
         for (const [e, payload] of withPayload) {
           const inserted = await tx.query(
@@ -87,18 +92,20 @@ export class Archive {
               JSON.stringify(jsonSafe({ topics: e.topics, data: e.data }))],
           );
           if (inserted.rowCount === 0) continue;
-          stored++;
+          fresh.push(e);
           for (const a of mentionedAccounts(e)) {
             await tx.query('insert into event_accounts (event_id, account) values ($1,$2) on conflict do nothing', [e.id, a]);
           }
         }
         await tx.query(
-          `insert into sync_state (stream, cursor, ledger, updated_at) values ($1,$2,$3,now())
-           on conflict (stream) do update set cursor = excluded.cursor, ledger = excluded.ledger, updated_at = now()`,
-          [STREAM, page.cursor, page.latestLedger],
+          `insert into sync_state (stream, cursor, ledger, contracts, updated_at) values ($1,$2,$3,$4,now())
+           on conflict (stream) do update set cursor = excluded.cursor, ledger = excluded.ledger, contracts = excluded.contracts, updated_at = now()`,
+          [STREAM, page.cursor, page.latestLedger, this.covers],
         );
       });
-      if (page.events.length) await this.onEvents(withPayload.map(([e]) => e));
+      stored += fresh.length;
+      // Only what is new: reading a ledger again must not announce it again.
+      if (fresh.length) await this.onEvents(fresh);
       if (this.stopped) break;
     }
     return stored;

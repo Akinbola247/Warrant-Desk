@@ -29,4 +29,26 @@ describe('archive against testnet', () => {
     // A second pass starts from the cursor and stores nothing twice.
     expect(await archive.sync()).toBe(0);
   }, 300_000);
+
+  it('reads a new deployment from its first ledger, not from an earlier one\'s position', async () => {
+    const chain = deployment('testnet');
+    const announced: string[] = [];
+    const archive = new Archive(db, chain, async (events) => void announced.push(...events.map((e) => e.name)));
+    await archive.sync();
+    // The baseline rules: written when the registry is deployed, so always among its first events.
+    const first = (await db.query(`select id from events where name = 'profile_set' order by id limit 1`)).rows[0].id;
+    const held = () => db.query('select 1 from events where id = $1', [first]).then((r) => r.rowCount);
+    // The position an earlier deployment left, already past this one's first events.
+    await db.query('delete from events where id = $1', [first]);
+    await db.query(`update sync_state set contracts = 'the,contracts,before'`);
+    expect(await archive.sync()).toBe(1);
+    expect(await held()).toBe(1);
+    // Only the event that had been missed is announced.
+    expect(announced).toEqual(['profile_set']);
+    // A position saved before positions named their contracts is checked the same way.
+    await db.query('delete from events where id = $1', [first]);
+    await db.query(`update sync_state set contracts = null`);
+    expect(await archive.sync()).toBe(1);
+    expect(await archive.sync()).toBe(0);
+  }, 300_000);
 });
