@@ -15,8 +15,8 @@
  * instances can share them without sequence-number collisions.
  */
 import { createHash } from 'node:crypto';
-import { Keypair, Operation, SorobanDataBuilder, TransactionBuilder, rpc, xdr } from '@stellar/stellar-sdk';
-import type { Deployment } from '@warrant-desk/chain';
+import { type FeeBumpTransaction, Keypair, Operation, SorobanDataBuilder, type Transaction, TransactionBuilder, rpc, xdr } from '@stellar/stellar-sdk';
+import { type Deployment, patiently, unanswered } from '@warrant-desk/chain';
 import type { PoolClient } from 'pg';
 import type { Db } from './db.js';
 import { NotConfigured } from './mailer.js';
@@ -48,6 +48,8 @@ export class RelayError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The contract's error code, when a contract refused the call. */
+    readonly code?: number,
   ) {
     super(message);
   }
@@ -89,15 +91,39 @@ export class Relayer {
     });
   }
 
+  private account(id: string) {
+    return patiently(() => this.server.getAccount(id));
+  }
+
+  /** Sends a signed transaction. When no answer comes back it may still have arrived, and the error says so. */
+  private async send(tx: Transaction | FeeBumpTransaction): Promise<rpc.Api.SendTransactionResponse> {
+    try {
+      return await patiently(() => this.server.sendTransaction(tx));
+    } catch (err) {
+      if (unanswered(err)) throw unsettled(Buffer.from(tx.hash()).toString('hex'), rpc.Api.GetTransactionStatus.NOT_FOUND);
+      throw err;
+    }
+  }
+
+  /** Waits for a sent transaction's outcome. Losing the connection meanwhile is not a failure. */
+  private async settled(hash: string): Promise<rpc.Api.GetTransactionResponse> {
+    try {
+      return await patiently(() => this.server.pollTransaction(hash, { attempts: 30, sleepStrategy: () => 1000 }), [1000, 3000, 6000]);
+    } catch (err) {
+      if (unanswered(err)) throw unsettled(hash, rpc.Api.GetTransactionStatus.NOT_FOUND);
+      throw err;
+    }
+  }
+
   private async check(call: Call, userId: string | null) {
     if (!this.configured) throw new NotConfigured('the relayer');
-    if (!(await this.policy(call, userId))) throw new RelayError(403, `the relayer does not sponsor ${call.fn} on ${call.contract}`);
+    if (!(await this.policy(call, userId))) throw new RelayError(403, 'this account is not allowed to do that here');
     if (userId) {
       const n = await this.db.query(
         `select count(*)::int as n from relayed_transactions where user_id = $1 and created_at > now() - interval '1 day'`,
         [userId],
       );
-      if (n.rows[0].n >= DAILY_QUOTA) throw new RelayError(429, 'daily transaction allowance reached');
+      if (n.rows[0].n >= DAILY_QUOTA) throw new RelayError(429, 'you have reached the number of transactions we pay for in a day; try again tomorrow');
     }
   }
 
@@ -112,12 +138,12 @@ export class Relayer {
 
   async prepare(call: Call, userId: string | null): Promise<Prepared> {
     await this.check(call, userId);
-    const source = await this.server.getAccount(this.channels[0].publicKey());
+    const source = await this.account(this.channels[0].publicKey());
     const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: this.net.networkPassphrase })
       .addOperation(this.op(call))
       .setTimeout(60)
       .build();
-    const sim = await this.server.simulateTransaction(tx);
+    const sim = await patiently(() => this.server.simulateTransaction(tx));
     if (rpc.Api.isSimulationError(sim)) throw simulationError(sim);
     const auth = sim.result?.auth ?? [];
     this.assertNoSourceAuth(auth);
@@ -140,26 +166,30 @@ export class Relayer {
           [userId, channel.publicKey(), call.contract, call.fn, extra.hash ?? null, status, extra.fee ?? null, extra.error ?? null],
         );
       try {
-        const source = await this.server.getAccount(channel.publicKey());
-        const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: this.net.networkPassphrase })
-          .addOperation(this.op(call, auth))
-          .setTimeout(60)
-          .build();
-        const sim = await this.server.simulateTransaction(tx);
-        if (rpc.Api.isSimulationError(sim)) throw simulationError(sim);
-        if (rpc.Api.isSimulationRestore(sim)) await this.restore(channel, sim);
-        if (Number(sim.minResourceFee) > MAX_FEE_STROOPS) throw new RelayError(400, `the call costs more than the relayer sponsors (${sim.minResourceFee} stroops)`);
-        const ready = rpc.assembleTransaction(tx, sim).build();
-        ready.sign(channel);
-        const sent = await this.server.sendTransaction(ready);
-        if (sent.status === 'ERROR') throw new RelayError(502, `the network refused the transaction (${sent.errorResult?.result.type ?? 'error'})`);
-        const done = await this.server.pollTransaction(sent.hash, { attempts: 30, sleepStrategy: () => 1000 });
-        if (done.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
-          throw new RelayError(502, `transaction ${sent.hash} ${String(done.status).toLowerCase()}`);
+        for (let attempt = 0; ; attempt++) {
+          const source = await this.account(channel.publicKey());
+          const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: this.net.networkPassphrase })
+            .addOperation(this.op(call, auth))
+            .setTimeout(60)
+            .build();
+          const sim = await patiently(() => this.server.simulateTransaction(tx));
+          if (rpc.Api.isSimulationError(sim)) throw simulationError(sim);
+          if (rpc.Api.isSimulationRestore(sim)) await this.restore(channel, sim);
+          if (Number(sim.minResourceFee) > MAX_FEE_STROOPS) throw new RelayError(400, 'this costs more in network fees than we can pay for you');
+          const ready = rpc.assembleTransaction(tx, sim).build();
+          ready.sign(channel);
+          const sent = await this.send(ready);
+          if (sent.status === 'ERROR') throw new RelayError(502, `Stellar did not accept the transaction (${sent.errorResult?.result.type ?? 'error'}). Nothing was changed; try again`);
+          const done = await this.settled(sent.hash);
+          // It failed on the ledger, so nothing was changed and the signatures are unspent. Usually someone
+          // else's call landed first (two custodians voting at once): simulate against the new state, once,
+          // which either goes through or says why it cannot.
+          if (done.status === rpc.Api.GetTransactionStatus.FAILED && attempt === 0) continue;
+          if (done.status !== rpc.Api.GetTransactionStatus.SUCCESS) throw unsettled(sent.hash, done.status);
+          const fee = Number(done.resultXdr?.feeCharged ?? 0);
+          await record('success', { hash: sent.hash, fee });
+          return { hash: sent.hash, ledger: done.ledger, returnValue: done.returnValue?.toXDR('base64'), feeCharged: fee };
         }
-        const fee = Number(done.resultXdr?.feeCharged ?? 0);
-        await record('success', { hash: sent.hash, fee });
-        return { hash: sent.hash, ledger: done.ledger, returnValue: done.returnValue?.toXDR('base64'), feeCharged: fee };
       } catch (err) {
         await record(err instanceof RelayError && err.status < 500 ? 'rejected' : 'failed', { error: (err as Error).message });
         throw err;
@@ -177,7 +207,7 @@ export class Relayer {
     const fn = op === 'restore' ? 'restore_footprint' : 'extend_footprint_ttl';
     return this.withChannel(async (channel) => {
       try {
-        const source = await this.server.getAccount(channel.publicKey());
+        const source = await this.account(channel.publicKey());
         const data = op === 'restore' ? new SorobanDataBuilder().setReadWrite(keys) : new SorobanDataBuilder().setReadOnly(keys);
         const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: this.net.networkPassphrase })
           .setSorobanData(data.build())
@@ -189,10 +219,10 @@ export class Relayer {
           throw new RelayError(400, `keeping ${keys.length} entries alive would cost ${Number(ready.fee) / 1e7} XLM, over the ${MAX_UPKEEP_FEE_STROOPS / 1e7} XLM limit`);
         }
         ready.sign(channel);
-        const sent = await this.server.sendTransaction(ready);
-        if (sent.status === 'ERROR') throw new RelayError(502, `the network refused the transaction (${sent.errorResult?.result.type ?? 'error'})`);
-        const done = await this.server.pollTransaction(sent.hash, { attempts: 30, sleepStrategy: () => 1000 });
-        if (done.status !== rpc.Api.GetTransactionStatus.SUCCESS) throw new RelayError(502, `transaction ${sent.hash} ${String(done.status).toLowerCase()}`);
+        const sent = await this.send(ready);
+        if (sent.status === 'ERROR') throw new RelayError(502, `Stellar did not accept the transaction (${sent.errorResult?.result.type ?? 'error'}). Nothing was changed; try again`);
+        const done = await this.settled(sent.hash);
+        if (done.status !== rpc.Api.GetTransactionStatus.SUCCESS) throw unsettled(sent.hash, done.status);
         const fee = Number(done.resultXdr?.feeCharged ?? 0);
         await this.record(null, channel, 'ledger', fn, 'success', { hash: sent.hash, fee });
         return { hash: sent.hash, ledger: done.ledger, feeCharged: fee };
@@ -213,7 +243,7 @@ export class Relayer {
 
   /** Restores archived entries the call needs, paid by the channel. */
   private async restore(channel: Keypair, sim: rpc.Api.SimulateTransactionRestoreResponse) {
-    const source = await this.server.getAccount(channel.publicKey());
+    const source = await this.account(channel.publicKey());
     const tx = new TransactionBuilder(source, { fee: sim.restorePreamble.minResourceFee, networkPassphrase: this.net.networkPassphrase })
       .setSorobanData(sim.restorePreamble.transactionData.build())
       .addOperation(Operation.restoreFootprint({}))
@@ -243,16 +273,27 @@ export class Relayer {
         }
         await new Promise((r) => setTimeout(r, 500));
       }
-      throw new RelayError(503, 'all relayer channels are busy; try again');
+      throw new RelayError(503, 'the network is busy right now; try again in a minute');
     } finally {
       client.release();
     }
   }
 }
 
+/** Sent, but not confirmed: it either failed on the ledger or may still land. */
+const unsettled = (hash: string, status: rpc.Api.GetTransactionStatus) =>
+  new RelayError(
+    502,
+    status === rpc.Api.GetTransactionStatus.FAILED
+      ? `the transaction failed on Stellar and nothing was changed (${hash})`
+      : `Stellar has not confirmed this yet. Check your activity before trying again (${hash})`,
+  );
+
 function simulationError(sim: rpc.Api.SimulateTransactionErrorResponse): RelayError {
   const code = /Error\(Contract, #(\d+)\)/.exec(sim.error)?.[1];
-  return new RelayError(400, `the call would fail${code ? ` (contract error ${code})` : ''}: ${sim.error.split('\n')[0]}`);
+  const refused = new RelayError(400, 'Stellar refused this. Nothing was changed', code ? Number(code) : undefined);
+  refused.cause = sim.error;
+  return refused;
 }
 
 /** Warrant Desk's relay policy: its own contracts, and accounts its users control. */

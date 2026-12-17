@@ -35,7 +35,13 @@ export interface FaucetStatus {
   nextAt: string | null;
 }
 
+function staleSequence(err: unknown): boolean {
+  const e = err as { message?: string; response?: { data?: { extras?: { result_codes?: { transaction?: string } } } } } | null;
+  return e?.response?.data?.extras?.result_codes?.transaction === 'tx_bad_seq' || /bad_?seq/i.test(String(e?.message ?? ''));
+}
+
 export class Faucet {
+  private static queue: Promise<unknown> = Promise.resolve();
   private readonly horizon = new Horizon.Server(HORIZON);
   private readonly usdc = new Asset('USDC', USDC_ISSUER);
 
@@ -64,15 +70,49 @@ export class Faucet {
     } catch (err) {
       await this.db.query('delete from faucet_drips where id = $1 and tx_hash is null', [id]);
       if (err instanceof FaucetError) throw err;
+      console.error(`faucet: paying ${account} failed: ${(err as Error)?.message ?? JSON.stringify(err)}`);
       throw new FaucetError('test USDC could not be sent just now; try again shortly', 502);
     }
   }
 
   /** Buys test USDC if the faucet is short, then pays this account. Tests replace this. */
   protected async deliver(to: string): Promise<string> {
-    const kp = await this.faucetKey();
-    await this.ensureUsdc(kp);
-    return this.transfer(kp, to);
+    return this.inTurn(async () => {
+      const kp = await this.faucetKey();
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await this.ensureUsdc(kp);
+          return await this.transfer(kp, to);
+        } catch (err) {
+          // A server a ledger behind hands out a used sequence number: the transaction never ran.
+          if (attempt >= 3 || !staleSequence(err)) throw err;
+          await new Promise((r) => setTimeout(r, 4000));
+        }
+      }
+    });
+  }
+
+  /**
+   * One payment at a time: they all leave one account, and two built together
+   * would share a sequence number, so one would never land. Only the first in
+   * this process's queue holds a connection, for the lock other instances respect.
+   */
+  private inTurn<T>(pay: () => Promise<T>): Promise<T> {
+    const mine = Faucet.queue.then(async () => {
+      const client = await this.db.connect();
+      try {
+        await client.query(`select pg_advisory_lock(hashtext('usdc-faucet-pay'))`);
+        try {
+          return await pay();
+        } finally {
+          await client.query(`select pg_advisory_unlock(hashtext('usdc-faucet-pay'))`);
+        }
+      } finally {
+        client.release();
+      }
+    });
+    Faucet.queue = mine.catch(() => undefined);
+    return mine;
   }
 
   private testnetOnly() {
@@ -200,7 +240,8 @@ export class Faucet {
     if (bal.xlm < 30) throw new FaucetError('the faucet is empty right now; try again later', 503);
     try {
       await this.buy(kp, '50');
-    } catch {
+    } catch (err) {
+      if (staleSequence(err)) throw err;
       await this.buy(kp, '10');
     }
   }
@@ -236,7 +277,7 @@ export class Faucet {
     const prepared = await server.prepareTransaction(built);
     prepared.sign(kp);
     const sent = await server.sendTransaction(prepared);
-    if (sent.status !== 'PENDING') throw new Error(`faucet transfer ${sent.status}`);
+    if (sent.status !== 'PENDING') throw new Error(`faucet transfer ${sent.status} ${sent.errorResult?.result.type ?? ''}`);
     const done = await server.pollTransaction(sent.hash, { attempts: 40, sleepStrategy: () => 1500 });
     if (done.status !== rpc.Api.GetTransactionStatus.SUCCESS) throw new Error(`faucet transfer ${done.status}`);
     return sent.hash;

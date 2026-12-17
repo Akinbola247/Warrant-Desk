@@ -17,7 +17,7 @@ import type { Config } from './config.js';
 import type { Db } from './db.js';
 import type { DepositIntake } from './depositIntake.js';
 import type { Kyc } from './kyc.js';
-import type { Relayer } from './relayer.js';
+import type { Relayed, Relayer } from './relayer.js';
 
 export interface Logger {
   info(o: object, msg: string): void;
@@ -37,6 +37,9 @@ export function uncompressedFromCose(cose: Uint8Array): Uint8Array {
 export const orgSalt = (orgId: string) => new Uint8Array(createHash('sha256').update(`org:${orgId}`).digest());
 
 export class Accounts {
+  /** Deployments under way in this process, so a request and the background pass share one. */
+  private static readonly deploying = new Map<string, Promise<void>>();
+
   constructor(
     private readonly db: Db,
     private readonly cfg: Config,
@@ -100,12 +103,20 @@ export class Accounts {
   }
 
   /** Deploys one pending account and links its verification. */
-  async deploy(address: string): Promise<void> {
-    const a = (await this.db.query('select * from accounts where address = $1', [address])).rows[0];
-    if (!a || a.status === 'deployed') return;
-    let tx: string | null = null;
-    if (!(await this.isDeployed(address))) {
-      const r = await this.relayer.submit(
+  deploy(address: string): Promise<void> {
+    let running = Accounts.deploying.get(address);
+    if (!running) {
+      running = this.deployOnce(address).finally(() => Accounts.deploying.delete(address));
+      Accounts.deploying.set(address, running);
+    }
+    return running;
+  }
+
+  /** Creates the contract; null when another instance got there first. */
+  private async create(a: { address: string; salt: Buffer; key_data: Buffer }): Promise<string | null> {
+    let r: Relayed;
+    try {
+      r = await this.relayer.submit(
         {
           contract: this.cfg.chain.contracts.accountFactory,
           fn: 'create',
@@ -114,10 +125,19 @@ export class Accounts {
         [],
         null,
       );
-      const created = Address.fromScVal(xdr.ScVal.fromXDR(r.returnValue!, 'base64')).toString();
-      if (created !== address) throw new Error(`factory deployed ${created}, expected ${address}`);
-      tx = r.hash;
+    } catch (err) {
+      if (await this.isDeployed(a.address)) return null;
+      throw err;
     }
+    const created = Address.fromScVal(xdr.ScVal.fromXDR(r.returnValue!, 'base64')).toString();
+    if (created !== a.address) throw new Error(`factory deployed ${created}, expected ${a.address}`);
+    return r.hash;
+  }
+
+  private async deployOnce(address: string): Promise<void> {
+    const a = (await this.db.query('select * from accounts where address = $1', [address])).rows[0];
+    if (!a || a.status === 'deployed') return;
+    const tx = (await this.isDeployed(address)) ? null : await this.create(a);
     await this.db.query(
       `update accounts set status = 'deployed', deploy_tx = coalesce($2, deploy_tx), deployed_at = now(), last_error = null where address = $1`,
       [address, tx],

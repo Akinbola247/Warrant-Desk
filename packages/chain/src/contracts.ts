@@ -33,6 +33,38 @@ export function client(net: Network, contractId: string, signer?: Keypair): Prom
   return c;
 }
 
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** What the RPC answers when it is shedding load, rather than judging the request. */
+function shedding(err: unknown): boolean {
+  const e = err as { code?: unknown; message?: unknown; response?: { status?: number } } | null;
+  return e?.code === -32004 || e?.response?.status === 429 || e?.response?.status === 503 || /queue full|retry later/i.test(String(e?.message ?? ''));
+}
+
+/** Whether the RPC gave no answer at all, or was too busy to: it says nothing about the request. */
+export function unanswered(err: unknown): boolean {
+  const e = err as { code?: unknown; message?: unknown; response?: { status?: number } } | null;
+  const status = e?.response?.status;
+  return shedding(err) || (status !== undefined && status >= 500)
+    || (status === undefined && (/^(fetch failed|failed to fetch|network ?error|load failed|timeout)/i.test(String(e?.message ?? '')) || ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ECONNABORTED'].includes(String(e?.code))));
+}
+
+/**
+ * Asks the RPC again when it did not answer. Only for requests that are
+ * harmless to repeat: simulations, reads, and sending one signed transaction
+ * (the network accepts the same one only once).
+ */
+export async function patiently<T>(ask: () => Promise<T>, waits = [300, 900, 2000]): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await ask();
+    } catch (err) {
+      if (i >= waits.length || !unanswered(err)) throw err;
+      await pause(waits[i] * (0.75 + Math.random() / 2));
+    }
+  }
+}
+
 /** A contract call that failed, with the contract's error code when it has one. */
 export class ChainError extends Error {
   constructor(
@@ -60,7 +92,7 @@ function check<T>(method: string, tx: contract.AssembledTransaction<unknown>): T
 /** Simulates a call and returns its result. */
 export async function read<T>(net: Network, contractId: string, method: string, args: Record<string, unknown> = {}): Promise<T> {
   const c = await client(net, contractId);
-  return check<T>(method, await c[method](args));
+  return check<T>(method, await patiently(() => c[method](args)));
 }
 
 /** Signs and submits a call; resolves to the call's return value once applied. */
@@ -72,7 +104,7 @@ export async function invoke<T>(
   args: Record<string, unknown> = {},
 ): Promise<{ result: T; txHash: string }> {
   const c = await client(net, contractId, signer);
-  const tx = await c[method](args);
+  const tx = await patiently(() => c[method](args));
   check(method, tx);
   const sent = await tx.signAndSend();
   const hash = sent.sendTransactionResponse?.hash ?? '';
@@ -85,7 +117,7 @@ export async function invoke<T>(
  */
 export async function preview<T>(net: Network, contractId: string, signer: Keypair, method: string, args: Record<string, unknown> = {}): Promise<T> {
   const c = await client(net, contractId, signer);
-  return check<T>(method, await c[method](args));
+  return check<T>(method, await patiently(() => c[method](args)));
 }
 
 export const rpcServer = (net: Network) => new rpc.Server(net.rpcUrl);
@@ -100,7 +132,7 @@ export async function simulate(net: Network, contractId: string, method: string,
     .addOperation(new Contract(contractId).call(method, ...args))
     .setTimeout(30)
     .build();
-  const sim = await server.simulateTransaction(tx);
+  const sim = await patiently(() => server.simulateTransaction(tx));
   if (rpc.Api.isSimulationError(sim)) {
     const code = /Error\(Contract, #(\d+)\)/.exec(sim.error)?.[1];
     throw new ChainError(`${method} failed: ${sim.error.split('\n')[0]}`, code ? Number(code) : undefined);
