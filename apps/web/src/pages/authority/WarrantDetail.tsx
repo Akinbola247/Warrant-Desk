@@ -1,14 +1,16 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { StrKey } from '@stellar/stellar-sdk';
 import { api } from '../../lib/client';
 import { OPEN, type Statement, collect, statementCsv } from '../../lib/disclosure';
-import { plural, unixDate, unixDateTime, usdc, usdcPlain } from '../../lib/format';
+import { plural, sha256Hex, unixDate, unixDateTime, usdc, usdcPlain } from '../../lib/format';
 import { type Warrant, useCouncil, useWarrants } from '../../lib/queries';
 import { revealSubject, withdrawWarrant } from '../../lib/registry';
 import { useOrgContext } from '../../lib/useOrg';
-import { Addr, Btn, Dialog, Empty, ErrorNote, Failed, Flow, Head, Loading, Note, Sec, Table, Term, TextField, TxLink, WarrantTag, download, onSubmit, toast, useAction } from '../../ui/kit';
+import { ACCEPT, addDocument, unsendable, useDocuments } from '../../lib/documents';
+import { DocumentItem, FileInput } from '../../ui/documents';
+import { Addr, Await, Btn, Dialog, Empty, ErrorNote, Failed, Flow, Head, Icon, Loading, Note, Sec, Table, Term, TextField, TxLink, WarrantTag, download, onSubmit, toast, useAction } from '../../ui/kit';
 import { NotFound } from '../../ui/shell';
 import { Decisions, OnRecord, WarrantPaper, WarrantTrack } from '../../ui/warrant';
 
@@ -17,7 +19,7 @@ const KIND = { received: 'Received', sent: 'Sent', withdrawn: 'Withdrew' } as co
 function Records({ s }: { s: Statement }) {
   const sum = (inn: boolean) => s.lines.filter((l) => (l.kind === 'received') === inn).reduce((t, l) => t + l.amount, 0n);
   return (
-    <Sec title="Records for this period" right={<Btn sm icon="down" onClick={() => download(`warrant-${s.warrant}-records.csv`, statementCsv(s))}>Save as CSV</Btn>}>
+    <Sec title="Records for this period" right={<Btn sm icon="in" onClick={() => download(`warrant-${s.warrant}-records.csv`, statementCsv(s))}>Save as CSV</Btn>}>
       {!s.lines.length ? <Empty icon="doc" title="No payments in this period">The account sent, received and withdrew nothing between these dates.</Empty> : (
         <>
           <p className="sumline"><b>{usdc(sum(true))}</b> received · <b>{usdc(sum(false))}</b> sent and withdrawn · <b>{plural(s.lines.length, 'payment')}</b></p>
@@ -31,6 +33,38 @@ function Records({ s }: { s: Statement }) {
           />
         </>
       )}
+    </Sec>
+  );
+}
+
+/** The signed order behind a warrant: who can open it, or a way to add it. */
+function Order({ w, orgId, canAdd }: { w: Warrant; orgId: string; canAdd: boolean }) {
+  const qc = useQueryClient();
+  const docs = useDocuments({ kind: 'order', orgId, fingerprint: w.docHash.toLowerCase() });
+  const file = useRef<HTMLInputElement>(null);
+  const [bad, setBad] = useState('');
+  const add = useAction(async (name: string, bytes: Uint8Array) => {
+    if ((await sha256Hex(bytes)) !== w.docHash.toLowerCase()) return setBad('This is not the file the warrant was filed with. It has to be exactly the same one.');
+    await addDocument('order', orgId, name, bytes);
+    await qc.invalidateQueries({ queryKey: ['documents'] });
+    toast('Encrypted and sent to the custodians');
+  });
+  return (
+    <Sec title="The signed order" sub="Only the custodians and the officer who sent it can open it.">
+      <Await q={docs} what="The order could not be loaded" lines={2}>
+        {([d]) => d ? <DocumentItem d={d} readers /> : (
+          <>
+            <div className="pick">
+              <Icon name="file" size={22} />
+              <div><b>It was not sent in Warrant Desk</b><span>{canAdd ? 'Choose the file you filed with. It is encrypted on your device, and only the custodians can open it.' : 'The custodians need a copy from the officer who filed.'}</span></div>
+              {canAdd && <Btn sm busy={add.busy} onClick={() => { setBad(''); add.setError(null); file.current?.click(); }}>{add.busy ? 'Sending…' : 'Choose file'}</Btn>}
+            </div>
+            <FileInput label="The signed order" accept={ACCEPT} inputRef={file} onFile={(f) => { const no = unsendable(f.bytes); if (no) setBad(no); else void add.run(f.name, f.bytes); }} />
+            {bad && <p className="fe" role="alert"><Icon name="alert" size={15} />{bad}</p>}
+            <ErrorNote error={add.error} />
+          </>
+        )}
+      </Await>
     </Sec>
   );
 }
@@ -105,7 +139,7 @@ export default function WarrantDetail() {
             {!open.busy && <div className="acts"><Btn kind="pri" icon="finger" first="open" onClick={start}>{open.error ? 'Try again' : 'Open records'}</Btn></div>}
           </section>
         ) : w.status === 'pending' ? (
-          <section className="next"><h2>Waiting for {yes ? 'one more approval' : 'two approvals'}</h2><p>Nothing for you to do. Make sure all three custodians have your signed document.</p><div className="acts"><Btn onClick={() => setDialog('withdraw')}>Withdraw this warrant</Btn></div></section>
+          <section className="next"><h2>Waiting for {yes ? 'one more approval' : 'two approvals'}</h2><p>Check below that the custodians can open your signed order. They need it to decide.</p><div className="acts"><Btn onClick={() => setDialog('withdraw')}>Withdraw this warrant</Btn></div></section>
         ) : w.status === 'rejected' ? <Note tone="bad" title="Two custodians refused" action={again}>Nothing was opened. Their notes are below. If you can address them, file a new warrant.</Note>
           : w.status === 'expired' ? <Note tone="warn" title="The approval ran out" action={again}>The records were not opened in time. To ask again, file a new warrant.</Note>
             : <Note title="You withdrew this warrant" action={again}>Nothing was opened. It stays on the public record.</Note>;
@@ -119,6 +153,7 @@ export default function WarrantDetail() {
       <div className="split">
         <WarrantPaper w={w} />
         <div>
+          {ours && ctx.org.role !== 'member' && <Order w={w} orgId={ctx.org.id} canAdd={w.status === 'pending'} />}
           <Sec title="What each custodian decided"><Decisions w={w} council={council.data} /></Sec>
           {act && hidden && w.status !== 'withdrawn' && (
             <Sec title="The account holder has not been told">

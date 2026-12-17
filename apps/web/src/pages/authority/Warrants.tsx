@@ -38,11 +38,12 @@ export default function Warrants() {
             : !a.requester ? (
               <>
                 <section className="setup">
-                  <div className="sec-h"><div><h2>Getting approved to file</h2><p>{ctx.account ? 'Custodians vote on every authority. You don’t need to do anything right now.' : 'Start by creating the authority’s account. Custodians approve that account.'}</p></div>{!ctx.account && ctx.isAdmin && <Btn kind="pri" sm to={base}>Create the account</Btn>}</div>
+                  <div className="sec-h"><div><h2>Getting approved to file</h2><p>{ctx.account ? 'Custodians vote on every authority. Warrant Desk needs its papers before it can propose you.' : 'Start by creating the authority’s account. Custodians approve that account.'}</p></div>{!ctx.account && ctx.isAdmin && <Btn kind="pri" sm to={base}>Create the account</Btn>}</div>
                   <ApprovalTrack hasAccount={Boolean(ctx.account)} pending={a.pending} />
                 </section>
                 <Sec title="While you wait">
                   <Rows>
+                    {ctx.account && !a.pending && <Row icon="doc" title="Add your authority’s papers" to={`${base}?tab=verify`}>Warrant Desk’s staff and the custodians read them before they decide.</Row>}
                     {ctx.isAdmin && <Row icon="people" title="Invite your colleagues" to={`${base}?tab=people`}>Officers also need signing access before they can file.</Row>}
                     <Row icon="doc" title="Read what you may ask for" to="/public/rules">Longest periods and notice rules for each country.</Row>
                   </Rows>

@@ -11,6 +11,7 @@ import { ApprovalTrack, useAllowed, useApproval } from '../../ui/approval';
 import { AddrFull, Await, Btn, Dialog, ErrorNote, Head, type Invitation, InvitationResult, KV, Lnk, Note, Sec, Table, Tabs, Tag, Term, TextField, TxLink, Options, onSubmit, useAction } from '../../ui/kit';
 import { AccountState } from '../../ui/money';
 import { NotFound } from '../../ui/shell';
+import { Papers } from '../../ui/documents';
 import { BusinessForm, LegalNameDialog } from '../../ui/verify';
 import { KIND_LABEL } from '../../ui/warrant';
 import { AccountAccess } from './AccountAccess';
@@ -68,7 +69,7 @@ function Verification({ ctx, d }: { ctx: OrgContext; d: OrgDetail }) {
   const v = d.verification;
   const me = ctx.me.verification.status === 'approved';
   const b = v.business;
-  const facts = b && <KV rows={[['Registration number', b.registrationNumber], ['Official register', b.registry], ['Registered address', b.address], b.website ? ['Website', b.website] : null, v.country ? ['Country', countryName(v.country)] : null, v.onchain_tx ? ['Recorded on Stellar', <>{v.onchain_at && `${date(v.onchain_at)}. `}<TxLink tx={v.onchain_tx} /></>] : null]} />;
+  const facts = b && <><KV rows={[['Registration number', b.registrationNumber], ['Official register', b.registry], ['Registered address', b.address], b.website ? ['Website', b.website] : null, v.country ? ['Country', countryName(v.country)] : null, v.onchain_tx ? ['Recorded on Stellar', <>{v.onchain_at && `${date(v.onchain_at)}. `}<TxLink tx={v.onchain_tx} /></>] : null]} />{ctx.org.role !== 'member' && <Sec title="Papers you sent"><Papers kind="business" orgId={ctx.org.id} readers empty={<p>None. You sent the details only.</p>} /></Sec>}</>;
   if (v.status === 'approved') return <><Note tone="ok" title={`${d.organization.legal_name} is verified`}>Payroll is open and there is no monthly limit on moving money in or out.</Note>{facts}</>;
   if (v.status === 'pending') return <><Note tone="info" title="Warrant Desk is checking your details">You don’t need to do anything. We will email you with the result.</Note>{facts}</>;
   if (v.status === 'rejected' || v.status === 'on_hold') return <><Note tone="warn" title="Warrant Desk could not verify this business">{v.reason ?? 'We will email you with the next step.'}</Note>{facts}</>;
@@ -102,7 +103,13 @@ function Approval({ ctx }: { ctx: OrgContext }) {
           rule && ['Longest delayed notice', rule.max_embargo_days ? plural(rule.max_embargo_days, 'day') : 'Not allowed. The holder is told when you file'],
           rule && ['An approval lasts', plural(rule.expiry_days, 'day')],
         ]} />
-      ) : <p>You don’t need to do anything right now. Warrant Desk proposes your authority after checking its papers, and the custodians vote.</p>}
+      ) : <p>{a.pending ? 'You don’t need to do anything right now. The custodians are voting.' : 'Add your authority’s papers below. Warrant Desk checks them and proposes your authority, and the custodians vote.'}</p>}
+      {ctx.org.role !== 'member' && (
+        <Sec title="Your authority’s papers" sub="For example the law or order that set it up, and a letter that says who may file for it.">
+          <Note tone="info" title="Who can open these">Warrant Desk’s staff now, and the custodians once your authority is proposed to them. The public sees only a fingerprint.</Note>
+          <Papers kind="authority" orgId={ctx.org.id} canAdd={ctx.isAdmin} addLabel="Add a paper" empty={<p>{ctx.isAdmin ? 'No papers yet.' : 'No papers yet. An owner or admin adds them.'}</p>} />
+        </Sec>
+      )}
       <p className="fine"><Lnk to="/public/rules">Read the rules for every country</Lnk></p>
     </>
   );

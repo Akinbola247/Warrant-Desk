@@ -123,7 +123,7 @@ export function noticePath(n: { kind: string; title: string }, me: Me): string {
     const b = me.organizations.find((o) => o.kind === 'business' && n.title.startsWith(o.legal_name)) ?? org('business');
     return b ? `/org/${b.id}?tab=verify` : '/home';
   }
-  if (n.kind === 'warrant_to_review' && custodian) return `/org/${custodian.id}/review${id ? `/${id}` : ''}`;
+  if ((n.kind === 'warrant_to_review' || n.kind === 'order_added') && custodian) return `/org/${custodian.id}/review${id ? `/${id}` : ''}`;
   if (n.kind.endsWith('_authority')) {
     const a = org('authority');
     return a ? `/org/${a.id}/warrants${id ? `/${id}` : ''}` : id ? `/public/warrants/${id}` : '/home';

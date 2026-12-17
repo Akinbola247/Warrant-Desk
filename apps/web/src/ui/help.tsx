@@ -164,6 +164,7 @@ function HelpPanel({ onClose }: { onClose: () => void }) {
   const words = Object.values(GLOSSARY).filter(([a, b]) => `${a} ${b}`.toLowerCase().includes(q.trim().toLowerCase())).sort((a, b) => a[0].localeCompare(b[0]));
   return (
     <Dialog side title="Help" onClose={onClose} footer={<Btn onClick={onClose}>Close</Btn>}>
+      <Rows><Row icon="doc" title="Read the guide" onClick={() => { onClose(); nav('/docs'); }}>Step by step, for every kind of account</Row></Rows>
       {me && (
         <Rows>
           <Row icon="compass" title={seen[`tour-${ws.kind}`] === 'done' ? 'Take the tour again' : 'Take the tour'} onClick={() => { onClose(); nav(homeOf(ws)); startTour(); }}>A short look round this workspace</Row>

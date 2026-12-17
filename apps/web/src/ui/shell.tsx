@@ -4,6 +4,7 @@ import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react
 import { useQueryClient } from '@tanstack/react-query';
 import { api, chain, signOut } from '../lib/client';
 import { lock } from '../lib/wallet-lock';
+import { useReadyForDocuments } from '../lib/documents';
 import { useMe, useNotices, useWarrants } from '../lib/queries';
 import { KIND_LABEL, type NavItem, PUBLIC_NAV, type Workspace, homeOf, navFor, noticePath, useAttention, useWorkspace, waitingIn } from '../lib/workspace';
 import { ago } from '../lib/format';
@@ -139,6 +140,7 @@ function Find({ onClose }: { onClose: () => void }) {
       if (chain.network === 'testnet' && ws.kind === 'personal') add('Get test USDC', 'plus', '/faucet');
       if (chain.network === 'testnet' && ws.kind === 'business') add('Get test USDC', 'plus', `/org/${ws.org.id}/faucet`);
     }
+    out.push({ key: '/docs', title: 'Guide', about: 'How to use Warrant Desk', icon: 'help', to: '/docs' });
     for (const i of PUBLIC_NAV) out.push({ key: i.to, title: i.label, about: 'Public record', icon: 'globe', to: i.to });
     for (const w of warrants.data?.warrants ?? []) out.push({ key: `w${w.id}`, title: `Warrant #${w.id}`, about: [w.requesterName ?? 'Authority', w.reference].filter(Boolean).join(', '), icon: 'doc', to: `/public/warrants/${w.id}` });
     return out;
@@ -199,6 +201,7 @@ export function AppShell() {
   const scroller = useRef<HTMLDivElement>(null);
   const isPublic = loc.pathname.startsWith('/public');
   usePageOpened(scroller);
+  useReadyForDocuments(me.data);
   useEffect(() => setDrawer(false), [loc.pathname]);
   useEffect(() => {
     if (!drawer) return;
@@ -279,6 +282,7 @@ export function SiteHeader({ landing }: { landing?: boolean }) {
   const links = (
     <>
       {landing && JUMPS.map(([k, l]) => <a key={k} className="plnk" href={`#${k}`} onClick={() => setOpen(false)}>{l}</a>)}
+      <Link className="plnk" to="/docs">Guide</Link>
       <Link className="plnk" to="/public/log">Public record</Link>
     </>
   );
@@ -299,6 +303,7 @@ export function SiteFooter() {
   return (
     <footer className="foot">
       <BrandMark size={20} /><span>Warrant Desk</span>
+      <Link className="lnk" to="/docs">Guide</Link>
       <Link className="lnk" to="/public/rules">Rules by country</Link>
       <Link className="lnk" to="/public/council">The custodians</Link>
       <Link className="lnk" to="/public/log">Public record</Link>

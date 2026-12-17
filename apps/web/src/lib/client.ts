@@ -43,6 +43,12 @@ export async function api<T>(path: string, body?: unknown, method = body === und
   return data as T;
 }
 
+export async function apiBytes(path: string): Promise<Uint8Array> {
+  const res = await fetch(`${BASE}${path}`, { credentials: 'include' });
+  if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
 // ------------------------------------------------------------ sessions
 
 export type OrgKind = 'business' | 'authority' | 'custodian' | 'operator';
@@ -299,6 +305,34 @@ export async function rootSecret(credentialId: Uint8Array): Promise<Uint8Array> 
   const root = new Uint8Array(out);
   persistRoot(id, root);
   return root;
+}
+
+/** The passkey whose root secret this tab already holds, from signing in. */
+export function heldPasskey(): { id: string; root: Uint8Array } | null {
+  cachedRoot();
+  return memoryRoot;
+}
+
+/** The root secret of one of these passkeys: the one in use, else whichever the person confirms with. */
+export async function passkeyRoot(credentialIds: string[]): Promise<{ id: string; root: Uint8Array }> {
+  const held = heldPasskey();
+  if (held && credentialIds.includes(held.id)) return held;
+  const cred = (await navigator.credentials.get({
+    publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      allowCredentials: credentialIds.map((id) => ({ type: 'public-key' as const, id: new Uint8Array(fromB64(id.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (id.length % 4)) % 4))) })),
+      userVerification: 'required',
+      timeout: 120_000,
+      extensions: { prf: { eval: { first: PRF_SALT } } } as AuthenticationExtensionsClientInputs,
+    },
+  })) as PublicKeyCredential | null;
+  if (!cred) throw new Error('The passkey prompt was dismissed');
+  const out = (cred.getClientExtensionResults() as { prf?: { results?: { first?: ArrayBuffer } } }).prf?.results?.first;
+  if (!out) throw new Error('This passkey cannot open private documents. Use a passkey from a recent phone, laptop or security key.');
+  const root = new Uint8Array(out);
+  const id = b64url(new Uint8Array(cred.rawId));
+  persistRoot(id, root);
+  return { id, root };
 }
 
 export interface ContractCall {

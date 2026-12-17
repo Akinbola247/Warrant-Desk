@@ -55,8 +55,8 @@ const SEES: [string, string | null, string | null][] = [
 const DOES: [IconName, string, string[]][] = [
   ['wallet', 'People', ['Send and receive USDC with the amount hidden', 'Add money from an exchange, an employer or another wallet', 'Withdraw to any Stellar address that accepts USDC', 'See every request about your account, and how it was decided']],
   ['org', 'Businesses', ['Share one account and choose who can sign for it', 'Pay a whole team from one spreadsheet', 'Each person sees only their own amount', 'Invite colleagues as admins, officers or viewers']],
-  ['scale', 'Authorities', ['File for one account and one period', 'Keep the legal document on your own computer. Only its fingerprint is published', 'Follow each custodian’s vote', 'Open the records in your browser and save them']],
-  ['shield', 'Custodians', ['Hold one of three key shares', 'Compare the legal document with the one that was filed', 'Approve or refuse, with a public note', 'Vote on rules, seats and which authorities may file']],
+  ['scale', 'Authorities', ['File for one account and one period', 'Send the signed order to the custodians, encrypted. Only its fingerprint is published', 'Follow each custodian’s vote', 'Open the records in your browser and save them']],
+  ['shield', 'Custodians', ['Hold one of three key shares', 'Read the signed order, checked against the one that was filed', 'Approve or refuse, with a public note', 'Vote on rules, seats and which authorities may file']],
 ];
 
 const LENS = {

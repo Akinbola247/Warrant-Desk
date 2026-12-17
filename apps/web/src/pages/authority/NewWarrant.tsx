@@ -8,8 +8,10 @@ import { REFUSAL_REASONS } from '../../lib/describe';
 import { isoDay, plural, sha256Hex, short, unixDate } from '../../lib/format';
 import { type Refusal, useCouncil } from '../../lib/queries';
 import { fileWarrant } from '../../lib/registry';
+import { list, sendOrder, unsendable, useDocuments } from '../../lib/documents';
 import { useOrgContext } from '../../lib/useOrg';
 import { useAllowed, useApproval } from '../../ui/approval';
+import { FileInput, OrderReaders } from '../../ui/documents';
 import { Btn, Checks, ErrorNote, Head, Icon, KV, Loading, Note, Options, Sec, Term, TextField, Track, onSubmit, useAction } from '../../ui/kit';
 import { NotFound } from '../../ui/shell';
 import { KIND_LABEL, Paper } from '../../ui/warrant';
@@ -44,7 +46,7 @@ export default function NewWarrant() {
   const [subject, setSubject] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState(today);
-  const [doc, setDoc] = useState<{ name: string; hash: string } | null>(null);
+  const [doc, setDoc] = useState<{ name: string; hash: string; bytes: Uint8Array; no?: string } | null>(null);
   const [reference, setReference] = useState('');
   const [later, setLater] = useState(false);
   const [days, setDays] = useState('30');
@@ -83,6 +85,13 @@ export default function NewWarrant() {
     if (!Object.keys(e).length) setStep(step + 1);
   });
 
+  /** After filing: encrypts the signed order for the custodians. The warrant stands whatever happens here. */
+  const send = useAction(async () => {
+    await sendOrder(ctx!.org.id, doc!.name, doc!.bytes);
+    qc.setQueryData(['documents', 'order', ctx!.org.id, doc!.hash], await list({ kind: 'order', orgId: ctx!.org.id, fingerprint: doc!.hash }));
+  });
+  const sent = useDocuments({ kind: 'order', orgId: ctx?.org.id, fingerprint: doc?.hash }, filed !== null).data?.[0];
+
   const submit = useAction(async () => {
     setRefused(null);
     const now = Math.floor(Date.now() / 1000);
@@ -90,7 +99,11 @@ export default function NewWarrant() {
       subject: who, sealed: later, from: day(from), to: Math.min(day(to) + 86_400, now - 60), embargoDays: later ? wait : 0, docHashHex: doc!.hash, reference: reference.trim(),
     });
     await qc.invalidateQueries({ queryKey: ['warrants'] });
-    if (r.filed !== undefined) return setFiled(r.filed);
+    if (r.filed !== undefined) {
+      setFiled(r.filed);
+      if (!doc!.no) void send.run();
+      return;
+    }
     // The reason is on the public record, a few seconds after the refusal itself.
     for (let i = 0; i < 5; i++) {
       const list = await api<{ refusals: Refusal[] }>('/public/refusals').catch(() => undefined);
@@ -121,8 +134,11 @@ export default function NewWarrant() {
       <>
         <Head title={`Warrant #${filed} is filed`} sub="It is on the public record now. The custodians are being emailed." back={back} />
         <Track steps={[{ title: 'Filed', detail: 'Just now', state: 'done' }, { title: 'Custodians decide', detail: 'Two of three must approve', state: 'now' }, { title: 'You open the records', detail: `Within ${plural(rule?.expiry_days ?? 0, 'day')} of approval`, state: 'todo' }]} />
+        {sent ? <OrderReaders d={sent} />
+          : send.busy ? <Note tone="info" title="Encrypting the signed order for the custodians">Keep this page open until it has been sent.</Note>
+            : doc?.no ? <Note tone="warn" title="Send the signed order to the custodians yourself">{doc.no} They compare your copy with the fingerprint before they vote.</Note>
+              : send.error ? <><Note tone="warn" title="The signed order was not sent" action={<Btn sm onClick={() => send.run()}>Try again</Btn>}>The warrant is filed. The custodians need the order before they can decide.</Note><ErrorNote error={send.error} /></> : null}
         <Checks items={[
-          ['warn', 'Send the signed document to the custodians now', 'Warrant Desk does not store it. They compare your copy with the fingerprint before they vote.'],
           later ? ['warn', `Notice to the holder is due ${due}`, 'Keep a note of the account address: you need it to open the records. If you never open them, you have to tell the holder yourself from the warrant’s page.'] : ['ok', 'The holder is being told', 'They can see the warrant but not stop it.'],
           ['ok', 'Use this same passkey to open the records', 'Only the officer who filed can open them. We will email you when custodians approve or refuse.'],
         ]} />
@@ -170,21 +186,17 @@ export default function NewWarrant() {
         <h2>What gives you the right to ask?</h2>
         <div className="pick">
           <Icon name={doc ? 'doc' : 'file'} size={22} />
-          <div><b>{doc?.name ?? 'The signed order or notice'}</b><span>{doc ? <>Fingerprint <code title={doc.hash}>{short(doc.hash, 12, 8)}</code></> : <>The file stays on your computer. Only its <Term k="print">fingerprint</Term> is published.</>}</span></div>
+          <div><b>{doc?.name ?? 'The signed order or notice'}</b><span>{doc ? <>Fingerprint <code title={doc.hash}>{short(doc.hash, 12, 8)}</code></> : <>Encrypted for the custodians when you file. Only its <Term k="print">fingerprint</Term> is published.</>}</span></div>
           <Btn sm onClick={() => file.current?.click()}>{doc ? 'Change' : 'Choose file'}</Btn>
-          <input
-            ref={file} type="file" hidden aria-label="Signed legal document"
-            onChange={async (e) => {
-              const f = e.target.files?.[0];
-              if (!f) return;
-              setDoc({ name: f.name, hash: await sha256Hex(new Uint8Array(await f.arrayBuffer())) });
-              setBad((b) => ({ ...b, doc: '' }));
-            }}
-          />
+          <FileInput label="Signed legal document" inputRef={file} onFile={async (f) => {
+            setDoc({ ...f, hash: await sha256Hex(f.bytes), no: unsendable(f.bytes) });
+            setBad((b) => ({ ...b, doc: '' }));
+          }} />
         </div>
         {bad.doc && <p className="fe" role="alert"><Icon name="alert" size={15} />{bad.doc}</p>}
         <TextField label="Your reference" placeholder="For example TFS-2026-0201" max={64} value={reference} onChange={set(setReference, 'reference')} error={bad.reference} help="This is published. Do not include anyone’s name or personal details." />
-        <Note tone="info" title="Send the document to the custodians yourself">Warrant Desk does not store it. Custodians compare your copy with the fingerprint before they vote.</Note>
+        {doc?.no ? <Note tone="warn" title="You will have to send this file to the custodians yourself">{doc.no} You can still file with it, or choose another copy of the order.</Note>
+          : <Note tone="info" title="Only you and the custodians can open it">It is encrypted on your device. Warrant Desk keeps the encrypted copy and cannot read it or see its name.</Note>}
       </>
     ),
     () => (
@@ -207,7 +219,7 @@ export default function NewWarrant() {
     () => (
       <>
         <h2>Check before you file</h2>
-        <KV rows={[['Account', <code>{who}</code>], ['Dates', `${shown(from)} to ${shown(to)}, ${plural(count, 'day')}`], ['Document', doc?.name], ['Reference', reference.trim()], ['Holder is told', later ? `Due ${due}` : 'When you file']]} />
+        <KV rows={[['Account', <code>{who}</code>], ['Dates', `${shown(from)} to ${shown(to)}, ${plural(count, 'day')}`], ['Document', <>{doc?.name}<span className="under">{doc?.no ? 'You send it to the custodians yourself' : 'Sent to the custodians, encrypted, when you file'}</span></>], ['Reference', reference.trim()], ['Holder is told', later ? `Due ${due}` : 'When you file']]} />
         <h3>What happens when you file</h3>
         <Checks items={[
           ['ok', 'The warrant appears on the public record at once', later ? 'With the account hidden.' : 'Including the account address.'],

@@ -6,8 +6,10 @@ import { useRequesters, useRules, useWarrants } from '../../lib/queries';
 import { voteWarrant } from '../../lib/registry';
 import { scopeRule } from '../../lib/scope';
 import { useOrgContext } from '../../lib/useOrg';
+import { useDocuments } from '../../lib/documents';
 import { KIND_INDEX } from '../../ui/approval';
-import { AreaField, Btn, Check, Checks, Dialog, Empty, ErrorNote, Failed, Head, Icon, KV, Loading, Note, Sec, WarrantTag, toast, useAction } from '../../ui/kit';
+import { FileInput, OpenedActions, useOpened } from '../../ui/documents';
+import { AreaField, Btn, Check, Checks, Dialog, Empty, ErrorNote, Failed, Head, Icon, KV, Lnk, Loading, Note, Sec, WarrantTag, toast, useAction } from '../../ui/kit';
 import { NotFound } from '../../ui/shell';
 import { Decisions, OnRecord, WarrantPaper, seatName } from '../../ui/warrant';
 import { useSeat } from './common';
@@ -23,10 +25,15 @@ export default function ReviewDetail() {
   const file = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState('');
   const [bad, setBad] = useState('');
-  const [doc, setDoc] = useState<{ name: string; match: boolean } | null>(null);
+  const [local, setLocal] = useState<{ name: string; match: boolean } | null>(null);
+  const { opened, open } = useOpened();
   const [ask, setAsk] = useState<boolean | null>(null);
   const [read, setRead] = useState(false);
   const w = warrants.data?.warrants.find((x) => x.id === Number(id));
+  const orders = useDocuments({ kind: 'order', account: w?.requester, fingerprint: w?.docHash.toLowerCase() }, Boolean(w));
+  const order = orders.data?.[0];
+  // Opening it here proves it is the file named on Stellar: nothing else opens.
+  const doc = local ?? (opened ? { name: opened.name, match: true } : null);
 
   const vote = useAction(async (approve: boolean) => {
     await voteWarrant(ctx!.account!, w!.id, seat!.seat, approve, note.trim());
@@ -75,19 +82,36 @@ export default function ReviewDetail() {
         </div>
         <div>
           {standing}
-          <Sec title={canVote ? '1. Compare the document' : 'Compare the document'}>
-            {doc ? <Note tone={doc.match ? 'ok' : 'bad'} title={doc.match ? 'The document matches' : 'This is not the same file'} action={<Btn sm onClick={() => file.current?.click()}>Try another file</Btn>}>{doc.match ? `${doc.name} is identical to the one the authority used.` : `${doc.name} differs from the one the authority used. Ask them for the exact file before you decide.`}</Note> : (
+          <Sec title={canVote ? '1. Read the signed order' : 'The signed order'}>
+            {local ? (
+              <Note tone={local.match ? 'ok' : 'bad'} title={local.match ? 'The document matches' : 'This is not the same file'} action={<Btn sm onClick={() => setLocal(null)}>{order ? 'Use the one sent here' : 'Try another file'}</Btn>}>{local.match ? `${local.name} is identical to the one the authority used.` : `${local.name} differs from the one the authority used. Ask them for the exact file before you decide.`}</Note>
+            ) : opened ? (
+              <>
+                <Note tone="ok" title="This is the document the warrant was filed with">{opened.name} matches the fingerprint on the public record.</Note>
+                <OpenedActions o={opened} />
+              </>
+            ) : order?.boxes.length ? (
+              <div className="pick" data-tour="doc">
+                <Icon name="doc" size={22} />
+                <div><b>Sent by {w.requesterName ?? 'the authority'}</b><span>Encrypted. Only the custodians and the officer who sent it can open it. Opening also checks it against the fingerprint.</span></div>
+                <Btn sm kind="pri" icon="lock" busy={open.busy} onClick={() => open.run(order)}>{open.busy ? 'Opening…' : 'Open the order'}</Btn>
+              </div>
+            ) : !seat || ctx.org.role === 'member' ? (
+              <Note title="You cannot open the order">{seat ? 'Owners, admins and officers of a custodian can.' : 'Only custodians who hold a seat can.'}</Note>
+            ) : order ? (
+              <Note tone="warn" title="The order was sent before your passkey could receive it">It is shared with you the next time another custodian opens it, or when the authority shares it from the warrant’s page. You can also ask the authority for a copy.</Note>
+            ) : orders.isError ? (
+              <Note tone="warn" title="The order could not be loaded" action={<Btn sm onClick={() => orders.refetch()}>Try again</Btn>}>You can still compare a copy the authority sends you.</Note>
+            ) : (
               <div className="pick" data-tour="doc">
                 <Icon name="file" size={22} />
-                <div><b>Your copy of the order</b><span>The authority sends it to you directly. It is compared on your computer and not uploaded.</span></div>
+                <div><b>The authority has not sent the order here</b><span>Ask them to add it, or choose the copy they sent you. Your copy is compared on your computer and not uploaded.</span></div>
                 <Btn sm onClick={() => file.current?.click()}>Choose file</Btn>
               </div>
             )}
-            <input ref={file} type="file" hidden aria-label="Your copy of the order" onChange={async (e) => {
-              const f = e.target.files?.[0];
-              e.target.value = '';
-              if (f) setDoc({ name: f.name, match: (await sha256Hex(new Uint8Array(await f.arrayBuffer()))) === w.docHash.toLowerCase() });
-            }} />
+            <ErrorNote error={open.error} />
+            {!local && order && <p className="fine"><Lnk onClick={() => file.current?.click()}>Compare a copy you already have</Lnk></p>}
+            <FileInput label="Your copy of the order" inputRef={file} onFile={async (f) => setLocal({ name: f.name, match: (await sha256Hex(f.bytes)) === w.docHash.toLowerCase() })} />
           </Sec>
           <Sec title={canVote ? '2. Judge for yourself' : 'What to judge'}>
             <ul className="dots-l">
@@ -125,7 +149,7 @@ export default function ReviewDetail() {
             ? yes.length ? `${seatName(council.data, yes[0].seat)} has already approved. With your vote there are two, so the officer will be able to open this account’s payments for ${p.from} to ${p.to}.` : 'This is the first approval. One more custodian has to approve before anything can be opened.'
             : no.length ? `${seatName(council.data, no[0].seat)} has already refused. With your vote there are two, which ends this warrant. Nothing will be opened.` : yes.length ? `One custodian has approved. If you refuse, ${others.join(' or ')} decides.` : 'This is the first refusal. A second one ends this warrant.'}</p>
           {note.trim() && <KV rows={[['Your public note', note.trim()]]} />}
-          {ask && !doc?.match && <><Note tone="warn" title="You haven’t compared the document here">Approve only if you have checked it another way.</Note><Check checked={read} onChange={setRead}>I have read the signed order</Check></>}
+          {ask && !doc?.match && <><Note tone="warn" title="You haven’t opened the order here">Approve only if you have checked it another way.</Note><Check checked={read} onChange={setRead}>I have read the signed order</Check></>}
           <p className="fine">Your vote is public and cannot be changed.</p>
           <ErrorNote error={vote.error} />
         </Dialog>

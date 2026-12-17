@@ -27,6 +27,7 @@ const Organizations = lazy(() => import('./pages/operator/Organizations'));
 const CouncilAdmin = lazy(() => import('./pages/operator/CouncilAdmin'));
 const Enforcement = lazy(() => import('./pages/operator/Enforcement'));
 const Audit = lazy(() => import('./pages/operator/Audit'));
+const Docs = lazy(() => import('./pages/Docs'));
 const Log = lazy(() => import('./pages/public/Log'));
 const WarrantPage = lazy(() => import('./pages/public/WarrantPage'));
 const CouncilPage = lazy(() => import('./pages/public/CouncilPage'));
@@ -80,6 +81,7 @@ export default function App() {
           <Route path="/public/rules" element={<Rules />} />
         </Route>
 
+        <Route path="/docs" element={<Docs />} />
         <Route path="/public" element={<Navigate to="/public/log" replace />} />
         <Route path="*" element={<NotFound />} />
       </Routes>

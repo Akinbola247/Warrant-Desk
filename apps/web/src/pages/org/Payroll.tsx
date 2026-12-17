@@ -255,12 +255,12 @@ function Run({ ctx, account }: { ctx: OrgContext; account: AccountRow }) {
               <div><dt>Passkey confirmations</dt><dd>{left.length}, one per payment</dd></div>
             </dl>
             <div className="acts">
-              {started ? <Btn icon="down" onClick={save}>Save the results</Btn> : <Btn onClick={reset}>Start again</Btn>}
+              {started ? <Btn icon="in" onClick={save}>Save the results</Btn> : <Btn onClick={reset}>Start again</Btn>}
               {avail === undefined ? <Btn kind="pri" icon="eye" busy={m.busy || m.opening} onClick={m.unlock}>Show balance</Btn>
                 : <Btn kind="pri" icon="finger" first="payroll" disabled={!ready} onClick={() => run.run()}>{started ? `Pay the other ${left.length}` : `Pay ${plural(left.length, 'person', 'people')}`}</Btn>}
             </div>
           </div>
-        ) : <div className="acts"><Btn icon="down" onClick={save}>Save the results</Btn><Btn onClick={reset}>New payroll</Btn></div>}
+        ) : <div className="acts"><Btn icon="in" onClick={save}>Save the results</Btn><Btn onClick={reset}>New payroll</Btn></div>}
       <MoneyFlow m={m} k="unlock" />
       {started && !run.busy && left.length > 0 && <p className="fine"><button type="button" className="lnk" onClick={reset}>Start a new payroll instead</button></p>}
       <MoneyDialogs m={m} open={open} show={show} faucetTo={`/org/${ctx.org.id}/faucet`} />

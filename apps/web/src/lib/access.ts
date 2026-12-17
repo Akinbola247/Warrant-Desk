@@ -8,7 +8,7 @@
  * passkey; the API records the access once it has checked the rules on-chain.
  */
 import { useQuery } from '@tanstack/react-query';
-import { type AccountRow, api, chain, relay, rootSecret } from './client';
+import { type AccountRow, api, chain, passkeyRoot, relay } from './client';
 
 export interface AccessPasskey {
   credentialId: string;
@@ -54,12 +54,8 @@ const toB64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 
 /** Publishes this passkey's sealing key, so account keys can be sealed to it. One passkey prompt. */
 export async function setUpReceiving(credentialId: string) {
-  const [{ sealingKeypair }, root] = await Promise.all([import('@warrant-desk/sdk'), rootSecret(base64urlToBytes(credentialId))]);
+  const [{ sealingKeypair }, { root }] = await Promise.all([import('@warrant-desk/sdk/files'), passkeyRoot([credentialId])]);
   await api(`/me/passkeys/${credentialId}/sealing-key`, { publicKey: toB64(sealingKeypair(root).publicKey) }, 'PUT');
-}
-
-function base64urlToBytes(s: string) {
-  return fromB64(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4));
 }
 
 /**

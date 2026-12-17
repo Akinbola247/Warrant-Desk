@@ -9,6 +9,8 @@ import { useCouncil, useProposals, useRequesters } from '../../lib/queries';
 import { useOrgContext } from '../../lib/useOrg';
 import { useTab } from '../../lib/useTab';
 import { AccountLink, AreaField, Await, Btn, Checks, CountryField, Dialog, Empty, ErrorNote, Head, type Invitation, InvitationResult, KV, Lnk, Note, Options, SelectField, Table, Tabs, Tag, TextField, type Tone, TxLink, onSubmit, toast, useAction } from '../../ui/kit';
+import { Papers } from '../../ui/documents';
+import { useDocuments } from '../../lib/documents';
 import { NotFound } from '../../ui/shell';
 import { KIND_LABEL } from '../../ui/warrant';
 import { ROLE, roleName } from '../org/OrgPage';
@@ -22,7 +24,7 @@ const KIND_TEXT: Record<Kind, [string, string]> = {
 };
 const NEXT: Record<Kind, string[]> = {
   business: ['They create the account and send business details', 'You check the details against the register'],
-  authority: ['They create the account', 'You propose them, and custodians vote'],
+  authority: ['They create the account and add their papers', 'You check the papers and propose them, and custodians vote'],
   custodian: ['They create the account and switch on their node', 'You give them a seat, or propose a replacement if the council is complete'],
 };
 const emailOk = (v: string) => /^\S+@\S+\.\S+$/.test(v.trim());
@@ -117,6 +119,8 @@ function BusinessChecks() {
             <article className="prop" key={r.org_id}>
               <div className="sec-h"><div><h3>{r.legal_name}</h3><p>Sent {ago(r.submitted_at)}{r.submitted_by_name && ` by ${r.submitted_by_name}`}, whose identity is verified{r.submitter_country && ` in ${theCountry(r.submitter_country)}`}</p></div><Tag tone="warn">To check</Tag></div>
               <KV rows={[['Registration number', r.business.registrationNumber], ['Register', r.business.registry], ['Address', r.business.address], r.business.website ? ['Website', <Lnk href={r.business.website}>{r.business.website}</Lnk>] : null, ['Country', countryName(r.country)], r.submitted_by_email ? ['Contact', r.submitted_by_email] : null]} />
+              <h3>Papers they sent</h3>
+              <Papers kind="business" orgId={r.org_id} empty={<p>None. If the register is not enough, send it back and ask for a certificate.</p>} />
               <p><b>Look the number up in the register.</b> Do the name and address match, and is the company active?</p>
               <div className="acts"><Btn kind="pri" first="kyb" onClick={() => open(r, true)}>They match. Verify</Btn><Btn onClick={() => open(r, false)}>Send back with a note</Btn></div>
             </article>
@@ -168,6 +172,7 @@ export default function Organizations() {
     await qc.invalidateQueries({ queryKey: ['proposals'] });
     setProposing(null);
   });
+  const papers = useDocuments({ kind: 'authority', orgId: proposing?.id }, Boolean(proposing)).data;
   const approved = useMemo(() => new Map((requesters ?? []).map((r) => [r.account, r])), [requesters]);
 
   /** One status and at most one next action. */
@@ -242,9 +247,13 @@ export default function Organizations() {
       {adding && <AddOrganization onClose={() => setAdding(false)} />}
       {inviting && <Invite org={inviting} onClose={() => setInviting(null)} />}
       {proposing && (
-        <Dialog title={`Propose ${proposing.legal_name}`} onClose={() => setProposing(null)} busy={propose.busy} footer={<><Btn onClick={() => setProposing(null)} disabled={propose.busy}>Cancel</Btn><Btn kind="pri" busy={propose.busy} onClick={() => propose.run()}>Open the proposal</Btn></>}>
+        <Dialog side title={`Propose ${proposing.legal_name}`} onClose={() => setProposing(null)} busy={propose.busy} footer={<><Btn onClick={() => setProposing(null)} disabled={propose.busy}>Cancel</Btn><Btn kind="pri" busy={propose.busy} disabled={!papers?.length} onClick={() => propose.run()}>Open the proposal</Btn></>}>
           <p>Custodians vote on whether this {KIND_LABEL[proposing.authority_kind as keyof typeof KIND_LABEL]?.toLowerCase() ?? 'authority'} can file warrants about accounts verified in {theCountry(proposing.country)}.</p>
-          <Checks items={[['ok', 'The proposal is public at once'], ['ok', 'Two of three custodians must approve'], ['ok', 'You can withdraw it before it takes effect'], ['warn', 'Its legal name is locked once it is approved']]} />
+          <h3>1. Check its papers</h3>
+          <p>Do they show that this is a real {KIND_LABEL[proposing.authority_kind as keyof typeof KIND_LABEL]?.toLowerCase() ?? 'authority'} in {theCountry(proposing.country)}, and who may file for it? Add any you were sent another way.</p>
+          <Papers kind="authority" orgId={proposing.id} canAdd addLabel="Add a paper" empty={<Note tone="warn" title="There are no papers yet">Custodians need at least one to vote. The authority can add them under Organization, or you can add them here.</Note>} />
+          <h3>2. Open the vote</h3>
+          <Checks items={[['ok', 'Custodians can open every paper listed here'], ['ok', 'Their fingerprint goes on Stellar, so they cannot be swapped later'], ['ok', 'The proposal is public at once'], ['ok', 'Two of three custodians must approve'], ['ok', 'You can withdraw it before it takes effect'], ['warn', 'Its legal name is locked once it is approved']]} />
           <ErrorNote error={propose.error} />
         </Dialog>
       )}

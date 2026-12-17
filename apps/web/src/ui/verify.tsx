@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { type BusinessDetails, type Verification, api } from '../lib/client';
+import { Papers } from './documents';
 import { Btn, Dialog, ErrorNote, TextField, onSubmit, toast, useAction } from './kit';
 
 /** Correcting a legal name, possible until verification locks it. */
@@ -83,6 +84,9 @@ export function BusinessForm({ orgId, initial, disabled }: { orgId: string; init
       <TextField label="Official register" placeholder="For example the national companies register" value={d.registry} onChange={set('registry')} required />
       <TextField label="Registered address" value={d.address} onChange={set('address')} required />
       <TextField label="Website" optional type="url" placeholder="https://" value={d.website ?? ''} onChange={set('website')} />
+      <p className="lbl">Registration certificate <span className="fine-i">optional</span></p>
+      <p className="fine">Or another official paper that shows the name, number and address. Only Warrant Desk staff who check businesses, and the person who adds it, can open it.</p>
+      <Papers kind="business" orgId={orgId} canAdd addLabel="Add a certificate" />
       <ErrorNote error={submit.error} />
       <div className="acts"><Btn kind="pri" submit busy={submit.busy} disabled={disabled || !d.registrationNumber.trim() || !d.registry.trim() || !d.address.trim()}>{submit.busy ? 'Sending…' : 'Send for checking'}</Btn></div>
       <p className="fine">A person at Warrant Desk compares these with the register. You get an email with the result. The legal name is locked once the business is verified.</p>

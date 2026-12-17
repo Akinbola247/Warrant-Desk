@@ -8,6 +8,8 @@ import { useOpAudit, useOpOrgs } from './api';
 interface Entry { id: number; action: string; target: string | null; detail: unknown; at: string; actor_email: string | null }
 const PROPOSED: Record<string, string> = { accredit: 'that an authority may file warrants', setProfile: 'a rule set', assignCountry: 'rules for a country', replaceCustodian: 'a new custodian for a seat', refreshShares: 'refreshing the key shares' };
 
+const PAPER: Record<string, string> = { order: 'the signed order behind a warrant', business: 'a registration paper', authority: 'an authority’s paper' };
+
 /** One recorded action as a sentence that follows the person's name. */
 function did(e: Entry, orgs: Map<string, string>): string {
   const d = (e.detail && typeof e.detail === 'object' ? e.detail : {}) as Record<string, unknown>;
@@ -34,6 +36,10 @@ function did(e: Entry, orgs: Map<string, string>): string {
     case 'custodian.seated': return `gave seat ${s(d.seat)} to ${org}`;
     case 'proposal.created': return `proposed ${PROPOSED[s(d.type)] ?? 'a change'} (proposal #${e.target})`;
     case 'proposal.executed': return `applied proposal #${e.target}`;
+    case 'document.added': return `added ${PAPER[s(d.kind)] ?? 'a document'} for ${org}`;
+    case 'document.opened': return `opened ${PAPER[s(d.kind)] ?? 'a document'} of ${org}`;
+    case 'document.removed': return `removed ${PAPER[s(d.kind)] ?? 'a document'} of ${org}`;
+    case 'document.shared': return `shared a document with ${s(d.shared)} more ${d.shared === 1 ? 'passkey' : 'passkeys'}`;
     case 'profile.name': return `changed a legal name from ${s(d.from)} to ${s(d.to)}`;
     case 'faucet.drip': return `took test USDC for account ${account}`;
     default: return e.action.startsWith('proposal.cancel') ? `withdrew proposal #${e.target}` : e.action.replace(/[._]/g, ' ');

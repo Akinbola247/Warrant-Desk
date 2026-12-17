@@ -18,6 +18,7 @@ It is built on the OpenZeppelin confidential token (`stellar-confidential` v0.8.
 | **A name that locks** | A person can correct their name, and an owner or admin can correct an organization's legal name, until verification is finished. After that the name stays fixed. |
 | **Identity and business checks** | A person proves they are 18 or over and not sanctioned with Self, from the chip in a passport or ID card. A business is checked by the compliance desk. An unverified account can add and withdraw 500 USDC each way a month; a verified one has no monthly limit. |
 | **Warrants, not a back door** | An accredited authority files a warrant for one account and one period. Two of three custodians must approve it. The disclosed amounts are sealed to that authority. The holder is told. |
+| **Documents only their readers can open** | Signed orders, registration papers and authorities' papers are encrypted in the browser to the passkeys of the people who need them. The operator stores ciphertext. |
 | **A public record** | Filings, votes, disclosures, refusals, rule changes and the deny list are on Stellar. Anyone can read them without an account. |
 
 A legal name locks at a different moment for each kind of organization: a business when the compliance desk verifies it, an authority once it is accredited, a custodian once it is seated. The operator can always rename itself, because it has no verification step. There is no on-chain rename: the name used in an accreditation or a seating is the name at that moment.
@@ -203,6 +204,7 @@ Built with Fastify 5 on Postgres.
 | **Ledger upkeep** | Every six hours, checks the time to live of each contract instance, each contract's code, the passkey account code and every deployed account. It restores anything archived and extends anything due to expire within 30 days, out to 90 days, paid by the relayer's channels. The operator console shows the entries nearest to expiring. Measured on testnet: 90 days for the whole deployment costs about 470 XLM, almost all of it rent on contract code |
 | **Archive** | Pages every Warrant Desk contract's events from RPC into Postgres, along with the proof payload each token operation carried. Events are kept forever, beyond RPC retention |
 | **Notices** | In-app and email for signup codes, invitations, deposits and withdrawals (public amount), confidential payments (no amount), warrants filed, approved, rejected, disclosed and unsealed, custodian review, a seat going live, the network activating, proposals, and identity and business verification results |
+| **Documents** | Signed orders for the custodians, registration papers for the compliance desk, and an authority's papers for staff and then the custodians. The browser encrypts each file and its name with a random key (AES-256-GCM) and seals that key to each reader's passkey sealing key, which is published at sign-in. The API stores ciphertext in Postgres and decides who may fetch it: current members of the seated custodians, or compliance staff. Whoever can open a document can share it with readers who were not ready earlier, and opening it does so. An order is accepted only if one of the authority's warrants was filed with its fingerprint. PDF, JPEG and PNG, up to 10 MB a file and 50 MB an organization |
 | **Public endpoints** | `/public/log`, `/public/warrants/:id` and `/public/council` for the transparency log. `/public/key-shares` lists every version of the custodians' public key shares. `/archive/...` serves raw events for wallet recovery and auditors |
 | **Operator console** | Create organizations, send invitations, read the audit log |
 
@@ -321,13 +323,13 @@ Every one of these is a passkey-signed call relayed by the operator. Holders nev
 
 ### 4. A warrant, end to end
 
-1. **Accreditation.** The operator proposes `AccreditRequester(authority account, application)`. Two custodians approve. On this demo deployment the waiting period is 0, so it can be executed at once. The contract still enforces a delay when one is configured; restore 2 days before real users.
+1. **Accreditation.** The authority or the operator's staff add its papers. The operator proposes `AccreditRequester(authority account, application)`. Two custodians approve. On this demo deployment the waiting period is 0, so it can be executed at once. The contract still enforces a delay when one is configured; restore 2 days before real users.
 2. **Filing.**
    - The authority generates an X25519 key pair in its browser and keeps the secret.
    - It files a warrant: subject (named, or sealed with an embargo), period, document hash, reference and the delivery public key.
    - The registry files it or refuses it with a reason. Both are public.
 3. **Notice.** For a named subject, the holder is notified at once. For a sealed subject, they are notified when it is unsealed.
-4. **Review.** Custodians read the instrument and vote. Two votes decide.
+4. **Review.** Filing sends the signed instrument to the custodians, encrypted. A custodian's browser opens it with their passkey, and only if it matches the document hash on-chain. They read it and vote. Two votes decide.
 5. **Disclosure.**
    - Once the period has closed, the authority asks two nodes for their disclosures.
    - Each node computes partials for exactly the subject's events in the period, seals them to the delivery key and attests on-chain. The second matching attestation marks the warrant `Disclosed`.
@@ -383,6 +385,7 @@ The independence rule requires at least two of three custodians to be independen
 - **Incoming transfers reveal the sender's balance.** The token encrypts both sides of a transfer to the auditor under one ephemeral key. Disclosing a transfer the subject received therefore also opens the sender's balance after it. This comes from the OpenZeppelin token's auditor encryption.
 - **Resharing needs every holder online.** If one of the remaining holders is offline, resharing waits.
 - **Removing an officer from an organization's account.** Their passkey's rules come off the account, so they can no longer move anything. They keep the spending key they were given, so they can still read the balance. Cutting that off needs a new account, because the token has no key rotation.
+- **Readers' keys come from the operator.** The API tells a browser which passkeys a document goes to, as it also serves the web app itself. Stored documents cannot be read, but a dishonest operator could name a key of its own for documents added later.
 - **PRF is required.** Authenticators without the PRF extension can sign in but cannot hold a confidential balance. The web app says so.
 - **Rent.** Keeping the deployment alive costs the operator about 470 XLM per 90 days, mostly rent on contract code. The API's upkeep pays it from the relayer channels, which must stay funded.
 - **Fixed parameters.** Delays and baseline rules are constructor parameters. Changing them requires a redeploy before launch, or governance (`SetProfile`) for profiles.
@@ -481,6 +484,7 @@ On a workstation, put secrets in `apps/api/.env` (gitignored; template in [`apps
 | `RELAYER_SECRETS` | Comma-separated channel secrets, which must match `roles.relayers` in the deployment. Without them, accounts stay pending and nothing is relayed |
 | `ADMIN_SECRET`, `COMPLIANCE_DESK_SECRET` | Seating custodians while the council forms; the deny list |
 | `WEB_DIST` | Built web app to serve on the same origin |
+| `DOCUMENTS_MAX_MB` | Room for all encrypted documents together, 400 by default. Keep it well under the size of the database volume |
 
 Every integration without credentials answers "not configured" instead of pretending to work.
 
