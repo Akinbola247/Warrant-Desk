@@ -14,6 +14,7 @@ import { SelfApiError, WebhookSignatureError } from './self.js';
 import { Accounts } from './accounts.js';
 import { jsonSafe } from './archive.js';
 import type { DepositIntake } from './depositIntake.js';
+import { DOCUMENT_KINDS, DocumentError, Documents, MAX_FILE } from './documents.js';
 import { Faucet, FaucetError } from './faucet.js';
 import { type Mailer, NotConfigured } from './mailer.js';
 import { Notifier } from './notifier.js';
@@ -62,6 +63,7 @@ export async function buildServer(s: Services) {
   if (cfg.webDist) serveWeb(app, cfg.webDist);
   const accounts = new Accounts(db, cfg, relayer, kyc, app.log, s.intake);
   const view = new RegistryView(db, cfg.chain.contracts.registry, cfg.chain.contracts.policy);
+  const documents = new Documents(db, view, cfg.documentsMaxBytes);
   const opChain = new OperatorChain(db, cfg);
   const faucet = s.faucet ?? new Faucet(db, cfg);
 
@@ -80,7 +82,7 @@ export async function buildServer(s: Services) {
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof ZodError) return reply.status(400).send({ error: 'something in this form is missing or not valid', issues: err.issues });
-    if (err instanceof OperatorError || err instanceof KycError) return reply.status(err.status).send({ error: err.message });
+    if (err instanceof OperatorError || err instanceof KycError || err instanceof DocumentError) return reply.status(err.status).send({ error: err.message });
     if (err instanceof SelfApiError) {
       req.log.error(err);
       return reply.status(502).send({ error: 'Self did not accept the request; try again in a few minutes' });
@@ -103,6 +105,7 @@ export async function buildServer(s: Services) {
       return reply.status(503).send({ error: 'Stellar could not be reached just now; try again in a minute' });
     }
     if ((err as { statusCode?: number }).statusCode === 429) return reply.status(429).send({ error: 'too many requests in a short time; wait a minute and try again' });
+    if ((err as { statusCode?: number }).statusCode === 413) return reply.status(413).send({ error: 'that is too large to send' });
     req.log.error(err);
     return reply.status(500).send({ error: 'something went wrong on our side; try again in a minute' });
   });
@@ -538,6 +541,71 @@ export async function buildServer(s: Services) {
     // Payments are read from the chain itself; everything else from the archive.
     if (c.contract === cfg.chain.contracts.registry) await recorded(r.hash);
     return r;
+  });
+
+  // ------------------------------------------------------------ documents, encrypted in the browser
+
+  const documentKind = z.enum(DOCUMENT_KINDS);
+  const fingerprint = z.string().regex(/^[0-9a-f]{64}$/);
+  const documentId = z.object({ id: z.string().uuid() });
+  const fileKeys = z.array(z.object({ credentialId: z.string().regex(/^[A-Za-z0-9_-]{16,1366}$/), sealed: sealedBox })).min(1).max(500);
+
+  /** Whose passkeys a new document has to be shared with. */
+  app.get('/documents/recipients', async (req) => {
+    const userId = await requireUser(req);
+    const q = z.object({ kind: documentKind, orgId: z.string().uuid() }).parse(req.query);
+    return documents.recipients(userId, q.kind, q.orgId);
+  });
+
+  app.get('/documents', async (req) => {
+    const userId = await requireUser(req);
+    const q = z
+      .object({ kind: documentKind, orgId: z.string().uuid().optional(), account: z.string().regex(/^[GC][A-Z2-7]{55}$/).optional(), fingerprint: fingerprint.optional() })
+      .refine((v) => Boolean(v.orgId) !== Boolean(v.account))
+      .parse(req.query);
+    return documents.list(userId, q);
+  });
+
+  // Base64 makes the encrypted file a third larger on its way here.
+  app.post('/documents', { bodyLimit: Math.ceil(MAX_FILE * 1.4) + 1_000_000, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req) => {
+    const userId = await requireUser(req);
+    const b = z
+      .object({ kind: documentKind, orgId: z.string().uuid(), fingerprint, size: z.number().int().min(1), info: z.string().max(2000), content: z.string().min(1), keys: fileKeys })
+      .parse(req.body);
+    const r = await documents.add(userId, { ...b, info: Buffer.from(b.info, 'base64'), content: Buffer.from(b.content, 'base64') });
+    await audit(userId, 'document.added', r.id, { kind: b.kind, orgId: b.orgId, fingerprint: b.fingerprint, size: b.size });
+    if (b.kind === 'order') await notifier.orderAdded(r.warrants);
+    return { id: r.id };
+  });
+
+  app.get('/documents/:id/content', async (req, reply) => {
+    const userId = await requireUser(req);
+    const { id } = documentId.parse(req.params);
+    const { content, document, first } = await documents.content(userId, id);
+    if (first) await audit(userId, 'document.opened', id, { kind: document.kind, orgId: document.org_id, fingerprint: document.fingerprint });
+    return reply.type('application/octet-stream').header('cache-control', 'no-store').header('x-content-type-options', 'nosniff').send(content);
+  });
+
+  app.post('/documents/:id/keys', async (req) => {
+    const userId = await requireUser(req);
+    const { id } = documentId.parse(req.params);
+    const r = await documents.share(userId, id, z.object({ keys: fileKeys }).parse(req.body).keys);
+    if (r.shared) await audit(userId, 'document.shared', id, r);
+    return r;
+  });
+
+  app.delete('/documents/:id', async (req) => {
+    const userId = await requireUser(req);
+    const { id } = documentId.parse(req.params);
+    const d = await documents.remove(userId, id);
+    await audit(userId, 'document.removed', id, { kind: d.kind, orgId: d.org_id, fingerprint: d.fingerprint });
+    return { ok: true };
+  });
+
+  /** The text behind the `dossier_hash` of an authority's proposal. */
+  app.get('/dossiers/:hash', async (req) => {
+    const userId = await requireUser(req);
+    return documents.dossier(userId, z.object({ hash: fingerprint }).parse(req.params).hash);
   });
 
   // ------------------------------------------------------------ testnet USDC faucet

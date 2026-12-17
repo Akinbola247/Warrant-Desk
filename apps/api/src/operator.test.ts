@@ -102,6 +102,9 @@ describe.skipIf(!cfg.keys.operator)('operator proposals on testnet', () => {
     await db.query(`insert into accounts (address, org_id, status) values ($1, $2, 'deployed')`, [
       'CAQ73T22RZSJPJZKKJXRKFCDD436HADS7UXBB5U7GZEWE6NU4M6HUYG3', org,
     ]);
+    // Custodians vote on an authority's papers, so there have to be some.
+    await expect(chain.previewProposal({ type: 'accredit', orgId: org })).rejects.toMatchObject({ status: 409 });
+    await db.query(`insert into documents (kind, org_id, fingerprint, size, info, content) values ('authority', $1, $2, 1, '\\x00', '\\x00')`, [org, 'ab'.repeat(32)]);
     await expectAccepted(chain.previewProposal({ type: 'accredit', orgId: org }));
     await expectAccepted(
       chain.previewProposal({ type: 'setProfile', name: 'eu_strict', rules: { court: { max_window_days: 365, max_embargo_days: 90, expiry_days: 30 } } }),

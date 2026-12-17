@@ -172,6 +172,16 @@ export class RegistryView {
     return [...out.values()];
   }
 
+  /** Who holds each custodian seat now. */
+  async seated(): Promise<{ seat: number; account: string; name: string }[]> {
+    const out = new Map<number, { seat: number; account: string; name: string }>();
+    for (const e of await this.rows(['custodian_seated'])) {
+      const seat = Number(e.fields.seat);
+      out.set(seat, { seat, account: String(e.fields.account), name: String(e.fields.name) });
+    }
+    return [...out.values()].sort((a, b) => a.seat - b.seat);
+  }
+
   async warrants(): Promise<WarrantView[]> {
     const names = await this.requesters();
     const byId = new Map<number, WarrantView>();

@@ -42,6 +42,8 @@ const env = z.object({
   RELAYER_SECRETS: z.string().optional(),
   /** Built web app (apps/web/dist). When set, the API serves it on the same origin and itself under /api. */
   WEB_DIST: z.string().optional(),
+  /** Room for all encrypted documents together, in MB. Keep it well under the database volume. */
+  DOCUMENTS_MAX_MB: z.coerce.number().positive().default(400),
 });
 
 export interface Config {
@@ -54,6 +56,7 @@ export interface Config {
   indexer: { enabled: boolean; intervalMs: number };
   /** Directory of the built web app, served at / with the API under /api. */
   webDist?: string;
+  documentsMaxBytes: number;
   chain: Deployment;
   self?: { apiKey: string; flowId: string; webhookSecret?: string; baseUrl: string };
   smtp?: { url: string; from: string };
@@ -94,6 +97,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     sessionTtlDays: e.SESSION_TTL_DAYS,
     indexer: { enabled: e.INDEXER_ENABLED === 'true', intervalMs: e.INDEXER_INTERVAL_MS },
     webDist: e.WEB_DIST,
+    documentsMaxBytes: e.DOCUMENTS_MAX_MB * 1024 * 1024,
     chain,
     self,
     smtp: e.SMTP_URL && e.MAIL_FROM ? { url: e.SMTP_URL, from: e.MAIL_FROM } : undefined,

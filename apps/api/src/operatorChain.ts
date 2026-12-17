@@ -5,11 +5,11 @@
  * compliance desk). Proposals still need two custodians and a timelock;
  * nothing here can act alone on what the council decides.
  */
-import { createHash } from 'node:crypto';
 import type { Keypair } from '@stellar/stellar-sdk';
-import { invoke, preview } from '@warrant-desk/chain';
+import { ChainError, invoke, preview } from '@warrant-desk/chain';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
+import { Documents } from './documents.js';
 import { NotConfigured } from './mailer.js';
 import { KINDS } from './registryView.js';
 
@@ -83,9 +83,14 @@ export class OperatorChain {
     return { tx: r.txHash };
   }
 
-  /** What the registry records about an authority's accreditation dossier. */
-  private dossierHash(o: { id: string; legal_name: string; country: string; authority_kind: string }) {
-    return createHash('sha256').update(JSON.stringify({ id: o.id, name: o.legal_name, country: o.country, kind: o.authority_kind })).digest();
+  /**
+   * The dossier an authority's proposal names on Stellar: its details and the
+   * fingerprint of every paper added for it.
+   */
+  private async dossier(o: { id: string; legal_name: string; country: string; authority_kind: string; address: string }) {
+    const papers = (await this.db.query(`select fingerprint from documents where org_id = $1 and kind = 'authority'`, [o.id])).rows;
+    if (!papers.length) throw new OperatorError(409, 'add the authority’s papers first: custodians need them to vote');
+    return { orgId: o.id, ...Documents.manifest(o, papers.map((p) => p.fingerprint as string)) };
   }
 
   private async action(p: ProposalInput) {
@@ -94,7 +99,7 @@ export class OperatorChain {
         const o = await this.orgAccount(p.orgId, 'authority');
         return {
           tag: 'AccreditRequester',
-          values: [o.address, { name: o.legal_name, kind: kindIndex(o.authority_kind), country: o.country, dossier_hash: this.dossierHash(o) }],
+          values: [o.address, { name: o.legal_name, kind: kindIndex(o.authority_kind), country: o.country, dossier_hash: (await this.dossier(o)).hash }],
         };
       }
       case 'setProfile': {
@@ -118,8 +123,19 @@ export class OperatorChain {
   }
 
   async propose(p: ProposalInput) {
-    const r = await this.registry('operator', 'propose', { proposer: this.cfg.chain.roles.operator, action: await this.action(p) });
-    return { id: Number(r.result), tx: r.txHash };
+    const action = await this.action(p);
+    // Kept before the proposal opens, so that custodians can always check the
+    // papers they read against the hash they vote on.
+    const d = p.type === 'accredit' ? await this.dossier(await this.orgAccount(p.orgId, 'authority')) : undefined;
+    const added = d && (await this.db.query('insert into dossiers (hash, org_id, manifest) values ($1, $2, $3) on conflict do nothing', [d.hash.toString('hex'), d.orgId, d.text])).rowCount;
+    try {
+      const r = await this.registry('operator', 'propose', { proposer: this.cfg.chain.roles.operator, action });
+      return { id: Number(r.result), tx: r.txHash };
+    } catch (e) {
+      // Refused for certain, so nothing on Stellar names these papers.
+      if (added && e instanceof ChainError) await this.db.query('delete from dossiers where hash = $1', [d.hash.toString('hex')]);
+      throw e;
+    }
   }
 
   /** Checks a proposal against the live registry without opening it; resolves to the id it would get. */

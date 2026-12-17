@@ -112,6 +112,23 @@ export class Notifier {
     });
   }
 
+  /**
+   * Custodians hear about an order that was added after its warrant was
+   * filed. One added while filing needs no second message.
+   */
+  async orderAdded(warrants: { id: number; filedAt: string }[], now = Date.now()): Promise<void> {
+    for (const w of warrants) {
+      if (now - Date.parse(w.filedAt) < 10 * 60_000) continue;
+      await this.deliver({
+        people: await this.kindAdmins('custodian'),
+        kind: 'order_added',
+        title: `The signed order for warrant #${w.id} was added`,
+        body: `You can now open it in Warrant Desk and check it before you vote.\n\nDetails: ${this.appOrigin}/home`,
+        dedupe: `order:${w.id}`,
+      });
+    }
+  }
+
   private async noticesFor(e: ChainEvent): Promise<Notice[]> {
     if (e.contractId === this.tokenId) return this.paymentNotices(e);
     if (e.contractId === this.registryId) return this.registryNotices(e);
