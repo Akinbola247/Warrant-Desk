@@ -82,7 +82,7 @@ export default function OrgPage() {
         sub={<>{o.legal_name} · {WS_KIND[o.kind as keyof typeof WS_KIND] ?? o.kind} · <Country code={o.country} /> · you are {ctx.org.role}</>}
       />
       {!account && <Banner tone="brand" icon="wallet" title="Create the organization’s account" action={ctx.isAdmin ? <button className="btn pri" onClick={() => createAccount.run()} disabled={createAccount.busy}>{createAccount.busy && <Spinner />}{createAccount.busy ? 'Creating on Stellar…' : 'Create account'}</button> : undefined}>
-        {ctx.isAdmin ? 'The organization acts on Stellar from its own smart account, controlled by your passkey. The operator pays the network fees.' : 'An owner or admin creates it.'}
+        {ctx.isAdmin ? 'The organization acts on Stellar from its own smart account, controlled by your passkey. Once it is live, open its wallet and confirm your passkey to turn on private payments. The operator pays the network fees.' : 'An owner or admin creates it.'}
         <ErrorNote error={createAccount.error} />
       </Banner>}
 

@@ -39,7 +39,7 @@ export default function Faucet() {
       {toast}
       <PageHead
         title="Get test USDC"
-        sub="Test money so you can try a payment. It is not real. Each account can take 10 USDC once a day, then open Home and it moves into your confidential balance."
+        sub="Test money so you can try a payment. It is not real. Turning on private payments includes the first 10 USDC. After that, each account can take 10 USDC once a day."
       />
       {chain.network !== 'testnet' ? (
         <Note tone="info">The faucet is not available on this network.</Note>
@@ -57,7 +57,7 @@ export default function Faucet() {
               <AccountLink id={account.address} />
             </div>
             <p className="small muted" style={{ margin: 0 }}>
-              The 10 USDC arrives as a public balance. Open the wallet and it moves into your confidential balance, which asks for your passkey.
+              The 10 USDC arrives as a public balance, then moves into your confidential balance. That asks for your passkey.
             </p>
             {status.data?.state === 'cooling' && status.data.nextAt ? (
               <Note tone="ok" icon="check" title="Already sent today">You can request another 10 USDC after {dateTime(status.data.nextAt)}.</Note>

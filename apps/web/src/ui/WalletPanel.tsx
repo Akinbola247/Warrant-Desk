@@ -4,7 +4,7 @@ import { StrKey } from '@stellar/stellar-sdk';
 import { read } from '@warrant-desk/chain';
 import { type AccountRow, type Verification, cachedRoot, chain } from '../lib/client';
 import { useCouncil, useDenyList } from '../lib/queries';
-import { type Wallet, deposit, isUnlocked, loadWallet, merge, publicUsdc, register, send, walletKeys, withdraw } from '../lib/wallet';
+import { type Wallet, activatePayments, deposit, isUnlocked, loadWallet, merge, onChainAccount, publicUsdc, register, send, walletKeys, withdraw } from '../lib/wallet';
 import { ago, dateTime, parseUsdc, usdc } from '../lib/format';
 import { AccountLink, Banner, Copy, Empty, ErrorNote, Field, Icon, Note, Spinner, Tabs, TxLink, useAction, useToast } from './kit';
 
@@ -107,6 +107,9 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
   const progress = (s: string) => setSteps((p) => [...p, s]);
   const groupKey = council.data?.auditorKey ?? null;
   const known = isUnlocked(account.address) || Boolean(cachedRoot());
+  /** False until this account has published the key a sender encrypts to. */
+  const [chainOpen, setChainOpen] = useState<boolean | null>(null);
+  const forcedOpen = useRef(false);
 
   const refresh = useCallback(async (until?: (w: Wallet) => boolean) => {
     const k = await walletKeys(account);
@@ -123,7 +126,17 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
   useEffect(() => {
     autoWrapAttempted.current = false;
     skipAutoWrap.current = false;
+    forcedOpen.current = false;
+    setChainOpen(null);
   }, [account.address]);
+
+  useEffect(() => {
+    let cancel = false;
+    onChainAccount(account.address)
+      .then((row) => { if (!cancel) setChainOpen(forcedOpen.current || Boolean(row)); })
+      .catch(() => { if (!cancel && !forcedOpen.current) setChainOpen(null); });
+    return () => { cancel = true; };
+  }, [account.address, wallet?.registered, Boolean(wallet?.onChain)]);
 
   useEffect(() => {
     if (!known) {
@@ -140,7 +153,7 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
     setSteps([]);
   });
   const readyWallet = async () => {
-    if (wallet?.registered) return wallet;
+    if (wallet?.registered || wallet?.onChain) return wallet;
     setSteps([]);
     await register(account, progress);
     progress('Waiting for the archive');
@@ -179,6 +192,33 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
     await refresh((w) => w.state.spend.v === r.next.spend.v);
     say(`${usdc(v)} sent`);
   });
+  const activate = useAction(async () => {
+    autoWrapAttempted.current = true;
+    setSteps([]);
+    try {
+      const result = await activatePayments(account, progress);
+      forcedOpen.current = true;
+      setChainOpen(true);
+      setSteps([]);
+      await refresh();
+      say(result.funded > 0n
+        ? `${usdc(result.funded)} is ready to send privately`
+        : 'Private payments are on. You can receive a private payment now.');
+    } catch (err) {
+      setSteps([]);
+      const [open, pubNow] = await Promise.all([
+        onChainAccount(account.address).catch(() => null),
+        publicUsdc(account.address).catch(() => 0n),
+      ]);
+      if (open) {
+        forcedOpen.current = true;
+        setChainOpen(true);
+      }
+      if (pubNow > 0n) autoWrapAttempted.current = false;
+      if (open) await refresh().catch(() => undefined);
+      throw err;
+    }
+  });
   const out = useAction(async () => {
     setSteps([]);
     const w = await readyWallet();
@@ -191,7 +231,7 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
     say(`${usdc(v)} withdrawn to a public balance`);
   });
 
-  const busy = openWallet.busy || add.busy || fold.busy || pay.busy || out.busy || wrapping;
+  const busy = openWallet.busy || add.busy || fold.busy || pay.busy || out.busy || wrapping || activate.busy;
   const blocked =
     account.status !== 'deployed'
       ? 'The account is still being created on Stellar.'
@@ -200,28 +240,22 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
         : !groupKey
           ? 'council'
           : null;
+  const showActivate = account.status === 'deployed' && canSign && blocked !== 'council' && !ownDenial && chainOpen === false && !wallet?.registered;
 
   // Public USDC (including intake forwards) → confidential when the session can sign.
   useEffect(() => {
     if (!known || !wallet || !canSign || Boolean(blocked) || Boolean(ownDenial)) return;
     if (skipAutoWrap.current || autoWrapAttempted.current || wrapping) return;
-    if (openWallet.busy || add.busy || fold.busy || pay.busy || out.busy) return;
+    if (openWallet.busy || add.busy || fold.busy || pay.busy || out.busy || activate.busy) return;
+    if (!wallet.registered && !wallet.onChain) return;
     if (pub === null || pub <= 0n) return;
 
     autoWrapAttempted.current = true;
     const v = pub;
-    const registered = wallet.registered;
     setWrapping(true);
     setLoadError(null);
     void (async () => {
       try {
-        setSteps(['Moving public USDC into confidential']);
-        if (!registered) {
-          await register(account, (s) => setSteps((p) => [...p, s]));
-          setSteps((p) => [...p, 'Waiting for the archive']);
-          const opened = await refresh((next) => next.registered);
-          if (!opened?.registered) throw new Error('The balance is not open yet.');
-        }
         setSteps(['Moving public USDC into confidential']);
         await deposit(account, v);
         setSteps(['Moving public USDC into confidential', 'Making it spendable']);
@@ -238,7 +272,7 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
         setWrapping(false);
       }
     })();
-  }, [known, wallet, canSign, blocked, ownDenial, pub, wrapping, account, refresh, say, openWallet.busy, add.busy, fold.busy, pay.busy, out.busy]);
+  }, [known, wallet, canSign, blocked, ownDenial, pub, wrapping, account, refresh, say, openWallet.busy, add.busy, fold.busy, pay.busy, out.busy, activate.busy]);
   const validTo = StrKey.isValidContract(to.trim()) || StrKey.isValidEd25519PublicKey(to.trim());
   const Locked = () => <span className="locked"><Icon name="lock" size={16} /><i /></span>;
 
@@ -254,6 +288,10 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
         <Banner tone="info" icon="shield" title="Opens when the custodian council is active" action={<Link className="btn sm sec" to="/public/council">See the council</Link>}>
           Every payment is encrypted to the auditor key that the three custodians generate together. Until they have, no balance can be opened.
         </Banner>
+      ) : blocked && account.status === 'pending' ? (
+        <Banner tone="info" icon="clock" title="Creating your account">
+          This takes a few seconds. Then you confirm your passkey once to turn on private payments.
+        </Banner>
       ) : blocked ? (
         <Banner tone="warn" icon="alert" title="You cannot sign for this account">{blocked}</Banner>
       ) : null}
@@ -262,6 +300,29 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
           {ownDenial.reason} Confidential transfers are refused until it is removed.
         </Banner>
       )}
+
+      {showActivate && (
+        <div className="stack-s">
+          <Banner
+            tone="brand"
+            icon="fingerprint"
+            title="Turn on private payments"
+            action={(
+              <button className="btn pri" type="button" onClick={() => activate.run()} disabled={busy}>
+                {activate.busy ? <Spinner /> : <Icon name="fingerprint" size={16} />}
+                {activate.busy ? 'Turning on…' : 'Turn on private payments'}
+              </button>
+            )}
+          >
+            {chain.network === 'testnet'
+              ? 'You confirm your passkey a few times. The first publishes the key other people encrypt a payment to. Then 10 test USDC is added and moved into your spendable balance, so you can send and receive.'
+              : 'Confirm your passkey once. This publishes the key other people encrypt a payment to, so this account can receive a private payment before it holds any USDC.'}
+          </Banner>
+          {(activate.busy || steps.length > 0) && <Steps steps={steps} done={!activate.busy && !activate.error} />}
+          <ErrorNote error={activate.error} />
+        </div>
+      )}
+      {activate.error != null && !showActivate ? <ErrorNote error={activate.error} /> : null}
 
       <section className="card">
         <div className="balance-card">
@@ -280,7 +341,7 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
           <div className="stack-s" style={{ gap: 6 }}>
             <span className="small muted">Public USDC</span>
             <span className="mid">{pub === null ? '—' : usdc(pub)}</span>
-            <span className="xs muted">Visible on-chain; moves into confidential when you open the wallet</span>
+            <span className="xs muted">Visible on-chain. It moves into your confidential balance once private payments are on.</span>
           </div>
         </div>
         {(wrapping || (wallet && loadError != null)) && (
@@ -292,7 +353,7 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
         {known && !wallet && !loadError && !wrapping && (
           <div className="card-b"><span className="small muted row-s"><Spinner />Opening your balance</span></div>
         )}
-        {(!known || loadError != null) && !wallet && (
+        {(!known || loadError != null) && !wallet && !showActivate && (
           <div className="card-b stack">
             <div className="row" style={{ gap: 16, alignItems: 'center' }}>
               <p className="small muted grow" style={{ margin: 0 }}>This sign-in did not unlock the balance. Unlock it once with your passkey. The next sign-in does it on its own, and the passkey is only asked for again when you move money.</p>
@@ -306,7 +367,7 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
       </section>
       <ErrorNote error={fold.error} />
 
-      {wallet && (
+      {wallet && (chainOpen || wallet.registered) && (
         <section className="card">
           <div style={{ padding: '0 20px' }}>
             <Tabs tabs={[['send', 'Send'], ['add', 'Add funds'], ['withdraw', 'Withdraw'], ['receive', 'Receive']]} value={tab} onChange={setTab} />
@@ -315,7 +376,7 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
           <div className="card-b">
             {tab === 'send' && (
               <form className="stack" style={{ maxWidth: 560 }} onSubmit={(e) => { e.preventDefault(); pay.run(); }}>
-                <Field label="To" htmlFor="pay-to" help="A verified Warrant Desk account with a confidential balance." error={to.trim() && !validTo ? 'Not a Stellar account or contract address.' : undefined}>
+                <Field label="To" htmlFor="pay-to" help="A Warrant Desk account that has turned on private payments." error={to.trim() && !validTo ? 'Not a Stellar account or contract address.' : undefined}>
                   <input id="pay-to" className="in mono" value={to} onChange={(e) => setTo(e.target.value)} placeholder="C… or G…" spellCheck={false} />
                 </Field>
                 <Field label="Amount" htmlFor="pay-amt" help={`Spendable: ${usdc(wallet.state.spend.v)}`} error={sendProblem}>
@@ -363,7 +424,7 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
                   <p className="small muted" style={{ margin: 0 }}>
                     Share this to get paid in USDC — employers, wallets, and exchanges.
                     {chain.network === 'testnet' && <> To try a payment, <Link to={account.org_id ? `/org/${account.org_id}/faucet` : '/faucet'}>get 10 test USDC</Link>.</>}
-                    {' '}Funds land in your wallet and move into confidential when you open it (passkey confirms).
+                    {' '}A later payment lands here and moves into confidential when you open the wallet.
                   </p>
                   {account.deposit_g ? (
                     <div className="hash row-s" style={{ justifyContent: 'space-between' }}>
@@ -377,7 +438,7 @@ export function WalletPanel({ account, verification, canSign, verifyLink }: { ac
                 <div className="stack-s" style={{ paddingTop: 8, borderTop: '1px solid var(--line, #e8e4df)' }}>
                   <p className="small" style={{ margin: 0, fontWeight: 600 }}>Confidential address</p>
                   <p className="small muted" style={{ margin: 0 }}>
-                    For private payments inside Warrant Desk (or a Soroban wallet that can send to a contract). Lands in Incoming.
+                    For a private payment from another Warrant Desk account. It can be paid as soon as private payments are on.
                   </p>
                   <div className="hash row-s" style={{ justifyContent: 'space-between' }}>
                     <span className="mono break">{account.address}</span>

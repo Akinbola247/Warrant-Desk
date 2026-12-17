@@ -103,8 +103,8 @@ export default function Home() {
           </div>
           <div className="card card-p stack-s">
             <span className="ic-tile sm"><Icon name="lock" size={15} /></span>
-            <b>2. It becomes confidential</b>
-            <p className="small muted">Your passkey opens the balance on this device. A payment hides the amount. The network only sees that it happened.</p>
+            <b>2. Turn on private payments</b>
+            <p className="small muted">{chain.network === 'testnet' ? 'Confirm your passkey on this page. That publishes your key, so people can pay you, and adds 10 test USDC you can send.' : 'Confirm your passkey on this page. That publishes your key, so people can pay you before this account holds any USDC.'}</p>
           </div>
           <div className="card card-p stack-s">
             <span className="ic-tile sm"><Icon name="scale" size={15} /></span>

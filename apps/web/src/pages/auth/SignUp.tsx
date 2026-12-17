@@ -81,7 +81,7 @@ export default function SignUp() {
           </Field>
           <div className="passkey-hint">
             <Icon name="fingerprint" size={16} />
-            <span>Next, your device asks to create a passkey for Warrant Desk. It controls your account and never leaves your device or password manager.</span>
+            <span>Next, your device asks to create a passkey for Warrant Desk. On Home you confirm it again to turn on private payments. It never leaves your device or password manager.</span>
           </div>
           <button className="btn pri lg block" disabled={create.busy || code.length !== 6}>
             {create.busy ? <Spinner /> : <Icon name="fingerprint" size={18} />}{create.busy ? 'Creating your passkey…' : 'Create passkey and account'}

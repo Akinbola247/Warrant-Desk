@@ -20,7 +20,7 @@ import {
   registerPayload,
 } from '@warrant-desk/sdk';
 import { type ArchiveRow, ChainError, read, simulate, tokenCalls, walletFromEvents, type WalletView } from '@warrant-desk/chain';
-import { type AccountRow, api, cachedRoot, chain, relay, rootSecret } from './client';
+import { ApiError, type AccountRow, api, cachedRoot, chain, relay, rootSecret } from './client';
 import { credentialOf, hexToBytes } from './registry';
 
 const TOKEN = chain.contracts.token;
@@ -144,6 +144,64 @@ export async function register(account: AccountRow, progress: Progress) {
 
 export const deposit = (account: AccountRow, amount: bigint) => relay(account, calls.deposit(account.address, account.address, amount));
 
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** A faucet refusal that means the USDC is already sent or on its way. */
+function faucetAlreadySent(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 429 || err.status === 409);
+}
+
+async function waitForPublic(address: string, above: bigint): Promise<bigint> {
+  let latest = 0n;
+  for (let i = 0; i < 15; i++) {
+    latest = await publicUsdc(address);
+    if (latest > above) return latest;
+    await pause(2000);
+  }
+  return latest;
+}
+
+export interface Activation {
+  /** Public USDC moved into the spendable confidential balance during this step. */
+  funded: bigint;
+}
+
+/**
+ * Turns on private payments for an account that has just been created.
+ * Registration publishes the holder's encryption key, which is all a sender
+ * needs in order to pay them. On testnet the same step also claims the daily
+ * test USDC and moves it into the spendable balance, so they can send too.
+ */
+export async function activatePayments(account: AccountRow, progress: Progress): Promise<Activation> {
+  progress('Checking the account');
+  if (!(await onChainAccount(account.address))) await register(account, progress);
+  let pub = await publicUsdc(account.address);
+  if (chain.network === 'testnet' && pub === 0n) {
+    progress('Adding 10 test USDC');
+    let wait = false;
+    try {
+      await api(`/accounts/${account.address}/faucet`, {});
+      wait = true;
+    } catch (err) {
+      // 409: a payment is already on its way. 429: this account already took today's USDC.
+      if (err instanceof ApiError && err.status === 409) wait = true;
+      else if (!faucetAlreadySent(err)) throw err;
+    }
+    if (wait) {
+      const arrived = await waitForPublic(account.address, 0n);
+      if (arrived === 0n) throw new Error('Test USDC was sent but has not arrived yet. Try again in a moment.');
+      pub = arrived;
+    }
+  }
+  if (pub > 0n) {
+    progress('Confirm with your passkey to move it into your confidential balance');
+    await deposit(account, pub);
+    progress('Confirm with your passkey to make it spendable');
+    await merge(account);
+  }
+  return { funded: pub };
+}
+
 export const merge = (account: AccountRow) => relay(account, calls.merge(account.address));
 
 /** Sends a confidential payment. The amount is visible only to the two parties (and, under a warrant, to its authority). */
@@ -156,7 +214,7 @@ export async function send(account: AccountRow, state: WalletState, to: string, 
   const k = await walletKeys(account);
   progress('Looking up the recipient');
   const recipient = await onChainAccount(to);
-  if (!recipient) throw new Error('that account has no confidential balance yet: its holder must open it first');
+  if (!recipient) throw new Error('that account has not turned on private payments yet. Its holder does that from Home, with their passkey.');
   const key = auditorKey(groupKey);
   const built = buildTransfer(k, state, amount, { pvk: pointFromBytes(recipient.pvk), auditorKey: key }, key);
   progress('Proving the payment (this takes a few seconds)');
