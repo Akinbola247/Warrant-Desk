@@ -71,6 +71,19 @@ pub trait PolicyView {
     fn country_of(e: Env, account: Address) -> Option<Symbol>;
 }
 
+/// What `carry_over` reads from the registry it continues.
+#[contractclient(name = "PredecessorClient")]
+pub trait PredecessorView {
+    fn phase(e: Env) -> Phase;
+    fn epoch(e: Env) -> u32;
+    fn group_key(e: Env) -> Option<BytesN<64>>;
+    fn auditor_id(e: Env) -> u32;
+    fn delays(e: Env) -> Delays;
+    fn custodian(e: Env, seat: u32) -> Option<Custodian>;
+    fn profile(e: Env, name: Symbol) -> Option<Map<RequesterKind, Rule>>;
+    fn requester(e: Env, account: Address) -> Option<Requester>;
+}
+
 // ------------------------------------------------------------ storage helpers
 
 fn get<V: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>(e: &Env, key: &DataKey) -> Option<V> {
@@ -395,6 +408,111 @@ impl WarrantRegistry {
         }
         CustodianSeated { seat, account: account.clone(), node, name, independent }.publish(e);
         SeatAccepted { seat, account }.publish(e);
+    }
+
+    /// Continues the council of an earlier registry: the same three seats, the
+    /// same key shares and so the same auditor key, the same timelocks and the
+    /// same baseline scope rules. A new version of this contract cannot be
+    /// installed over an old one, so a deployment moves to a new registry this
+    /// way while the token keeps encrypting to the key it already uses.
+    ///
+    /// The admin chooses `predecessor`, but copies nothing by hand: every value
+    /// is read from it, and the registry refuses unless the copied shares make
+    /// exactly the predecessor's key. Only a registry with no custodians yet
+    /// can be carried over, and only from one that is active.
+    pub fn carry_over(e: &Env, predecessor: Address) {
+        access_control::enforce_admin_auth(e);
+        require_phase(e, Phase::Forming);
+        let i = e.storage().instance();
+        if i.has(&DataKey::Predecessor) || (1..=SEATS).any(|s| seat_of(e, s).is_some()) {
+            panic_with_error!(e, RegistryError::CannotCarryOver);
+        }
+        let pred = PredecessorClient::new(e, &predecessor);
+        let auditor_id: u32 = i.get(&DataKey::AuditorId).unwrap();
+        if pred.phase() != Phase::Active || pred.auditor_id() != auditor_id {
+            panic_with_error!(e, RegistryError::CannotCarryOver);
+        }
+        let epoch = pred.epoch();
+        let mut shares = Vec::new(e);
+        let mut independent = 0u32;
+        let mut seats = Vec::new(e);
+        for s in 1..=SEATS {
+            let c = pred.custodian(&s).unwrap_or_else(|| panic_with_error!(e, RegistryError::CannotCarryOver));
+            let share = match (&c.key_share, c.accepted) {
+                (Some(k), true) => k.clone(),
+                _ => panic_with_error!(e, RegistryError::CannotCarryOver),
+            };
+            require_valid_point(e, &share);
+            independent += c.independent as u32;
+            shares.push_back(share);
+            seats.push_back(c);
+        }
+        if independent < THRESHOLD {
+            panic_with_error!(e, RegistryError::NotEnoughIndependent);
+        }
+        let key = derive_group_key(e, &shares.get_unchecked(0), &shares.get_unchecked(1), &shares.get_unchecked(2));
+        if pred.group_key() != Some(key.clone()) {
+            panic_with_error!(e, RegistryError::PredecessorKeyMismatch);
+        }
+
+        i.set(&DataKey::Delays, &pred.delays());
+        if let Some(rules) = pred.profile(&BASELINE) {
+            write_profile(e, &BASELINE, &rules);
+        }
+        for (n, c) in seats.iter().enumerate() {
+            let seat = n as u32 + 1;
+            write_seat(e, seat, &c);
+            SeatCarriedOver {
+                seat,
+                account: c.account,
+                node: c.node,
+                name: c.name,
+                independent: c.independent,
+                epoch,
+                share: shares.get_unchecked(n as u32),
+            }
+            .publish(e);
+        }
+        auditor_storage::register_key(e, auditor_id, &key);
+        i.set(&DataKey::GroupKey, &key);
+        i.set(&DataKey::Epoch, &epoch);
+        i.set(&DataKey::Phase, &Phase::Active);
+        i.set(&DataKey::Predecessor, &predecessor);
+        i.set(&DataKey::CarriedAt, &now(e));
+        CouncilCarriedOver { predecessor, epoch, auditor_id, group_key: key }.publish(e);
+    }
+
+    /// Copies one authority's accreditation from the predecessor, as granted
+    /// there. Anyone may call it: it copies, and decides nothing. Only an
+    /// authority that was active when the council was carried over qualifies.
+    pub fn carry_over_requester(e: &Env, requester: Address) {
+        let i = e.storage().instance();
+        let predecessor: Address =
+            i.get(&DataKey::Predecessor).unwrap_or_else(|| panic_with_error!(e, RegistryError::NoPredecessor));
+        let carried_at: u64 = i.get(&DataKey::CarriedAt).unwrap();
+        let key = DataKey::Requester(requester.clone());
+        if get::<Requester>(e, &key).is_some() {
+            panic_with_error!(e, RegistryError::RequesterExists);
+        }
+        let r = PredecessorClient::new(e, &predecessor)
+            .requester(&requester)
+            .filter(|r| r.status == RequesterStatus::Active && r.accredited_at <= carried_at)
+            .unwrap_or_else(|| panic_with_error!(e, RegistryError::RequesterNotFound));
+        put(e, &key, &r);
+        RequesterCarriedOver {
+            requester,
+            name: r.name,
+            kind: r.kind,
+            country: r.country,
+            accredited_at: r.accredited_at,
+            predecessor,
+        }
+        .publish(e);
+    }
+
+    /// The registry this one continues, if it was carried over.
+    pub fn predecessor(e: &Env) -> Option<Address> {
+        e.storage().instance().get(&DataKey::Predecessor)
     }
 
     /// The custodian takes the seat with its own account.

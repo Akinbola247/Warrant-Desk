@@ -7,14 +7,14 @@
  * is this job's work:
  *
  *  - it watches the deployment's contracts, their code, the passkey account
- *    code and every deployed account;
+ *    code, every deployed account and the council key the token reads;
  *  - it restores whatever has been archived;
  *  - it extends whatever would expire within `MIN_DAYS`, out to `TARGET_DAYS`.
  *
  * Fees are paid by the relayer's channels. What it last saw is kept in
  * `ttl_watch`, for the operator console.
  */
-import { Contract, rpc, xdr } from '@stellar/stellar-sdk';
+import { Address, Contract, rpc, xdr } from '@stellar/stellar-sdk';
 import type { Deployment } from '@warrant-desk/chain';
 import type { Db } from './db.js';
 import type { Relayer } from './relayer.js';
@@ -28,7 +28,7 @@ export const TARGET_DAYS = 90;
  * large contract's code costs tens of XLM a month.
  */
 const BATCH = 20;
-const batches = (xs: Seen[]) => [...chunks(xs.filter((s) => s.kind === 'instance'), BATCH), ...xs.filter((s) => s.kind === 'code').map((s) => [s])];
+const batches = (xs: Seen[]) => [...chunks(xs.filter((s) => s.kind !== 'code'), BATCH), ...xs.filter((s) => s.kind === 'code').map((s) => [s])];
 /** Keys per getLedgerEntries request. */
 const READ_BATCH = 100;
 
@@ -38,6 +38,7 @@ const NAMES: Record<string, string> = {
   verifier: 'Proof verifier',
   policy: 'Eligibility policy',
   registry: 'Registry',
+  auditor: 'Earlier registry (holds the council key the token reads)',
   token: 'Confidential USDC',
   webauthnVerifier: 'Passkey verifier',
   accountFactory: 'Account factory',
@@ -46,7 +47,8 @@ const nameOf = (key: string) => NAMES[key] ?? key;
 
 export interface Watched {
   key: xdr.LedgerKey;
-  kind: 'instance' | 'code';
+  /** `data`: one stored value, such as the council key. */
+  kind: 'instance' | 'code' | 'data';
   label: string;
 }
 
@@ -66,6 +68,19 @@ export const daysLeft = (liveUntil: number, latest: number) => (liveUntil - late
 
 const chunks = <T>(xs: T[], n: number) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 const keyId = (k: xdr.LedgerKey) => k.toXDR('base64');
+
+/**
+ * The council key in the contract the token reads it from. Every payment
+ * reads it, so it stays alive while money moves, but a quiet spell longer
+ * than its time to live would archive it and stop every payment.
+ */
+export function councilKeyEntry(chain: Deployment): xdr.LedgerKey {
+  return xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({
+    contract: new Address(chain.contracts.auditor ?? chain.contracts.registry).toScAddress(),
+    key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('Key'), xdr.ScVal.scvU32(chain.auditorId)]),
+    durability: xdr.ContractDataDurability.persistent,
+  }));
+}
 
 export interface UpkeepPass {
   latest: number;
@@ -112,7 +127,8 @@ export class Upkeep {
       kind: 'code',
       label: users.join(', '),
     }));
-    return [...instances, ...codes];
+    const key: Watched = { key: councilKeyEntry(this.chain), kind: 'data', label: 'Council key' };
+    return [...instances, key, ...codes];
   }
 
   private async look(watched: Watched[]): Promise<{ latest: number; seen: Seen[] }> {

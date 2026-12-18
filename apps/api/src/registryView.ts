@@ -9,6 +9,8 @@ import type { Db } from './db.js';
 /** Topic field names after the event name, per event (from the contracts' `#[topic]` fields). */
 const TOPICS: Record<string, string[]> = {
   custodian_seated: ['seat'],
+  seat_carried_over: ['seat'],
+  requester_carried_over: ['requester'],
   seat_accepted: ['seat'],
   key_share_posted: ['seat'],
   proposal_created: ['id'],
@@ -160,11 +162,13 @@ export class RegistryView {
 
   async requesters(): Promise<{ account: string; name: string; kind: string; country: string; status: 'active' | 'suspended'; accreditedAt: string; suspension?: string }[]> {
     const out = new Map<string, { account: string; name: string; kind: string; country: string; status: 'active' | 'suspended'; accreditedAt: string; suspension?: string }>();
-    for (const e of await this.rows(['requester_accredited', 'requester_suspended'])) {
+    for (const e of await this.rows(['requester_accredited', 'requester_carried_over', 'requester_suspended'])) {
       const f = e.fields;
       const account = String(f.requester);
-      if (e.name === 'requester_accredited') {
-        out.set(account, { account, name: String(f.name), kind: KINDS[Number(f.kind)], country: String(f.country), status: 'active', accreditedAt: e.at });
+      if (e.name === 'requester_accredited' || e.name === 'requester_carried_over') {
+        // A carried-over accreditation keeps the date it was granted in the earlier registry.
+        const accreditedAt = e.name === 'requester_carried_over' ? new Date(Number(f.accredited_at) * 1000).toISOString() : e.at;
+        out.set(account, { account, name: String(f.name), kind: KINDS[Number(f.kind)], country: String(f.country), status: 'active', accreditedAt });
       } else if (out.has(account)) {
         Object.assign(out.get(account)!, { status: 'suspended', suspension: String(f.reason) });
       }
@@ -175,7 +179,7 @@ export class RegistryView {
   /** Who holds each custodian seat now. */
   async seated(): Promise<{ seat: number; account: string; name: string }[]> {
     const out = new Map<number, { seat: number; account: string; name: string }>();
-    for (const e of await this.rows(['custodian_seated'])) {
+    for (const e of await this.rows(['custodian_seated', 'seat_carried_over'])) {
       const seat = Number(e.fields.seat);
       out.set(seat, { seat, account: String(e.fields.account), name: String(e.fields.name) });
     }
@@ -320,7 +324,7 @@ export class RegistryView {
    */
   async keyShares(): Promise<{ epoch: number; seat: number; share: string }[]> {
     const out = new Map<string, { epoch: number; seat: number; share: string }>();
-    for (const e of await this.rows(['key_share_posted'])) {
+    for (const e of await this.rows(['key_share_posted', 'seat_carried_over'])) {
       const seat = Number(e.fields.seat);
       // Shares posted while the council forms carry 0 and come into force as version 1.
       const epoch = Number(e.fields.epoch) || 1;

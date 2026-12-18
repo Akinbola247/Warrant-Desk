@@ -40,6 +40,43 @@ pub struct NetworkActivated {
     pub group_key: BytesN<64>,
 }
 
+/// The council of `predecessor` continues here, with the same key.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CouncilCarriedOver {
+    pub predecessor: Address,
+    pub epoch: u32,
+    pub auditor_id: u32,
+    pub group_key: BytesN<64>,
+}
+
+/// A seat copied from the predecessor, with the public key share its node holds.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SeatCarriedOver {
+    #[topic]
+    pub seat: u32,
+    pub account: Address,
+    pub node: Address,
+    pub name: String,
+    pub independent: bool,
+    pub epoch: u32,
+    pub share: BytesN<64>,
+}
+
+/// An accreditation copied from the predecessor, as it was granted there.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RequesterCarriedOver {
+    #[topic]
+    pub requester: Address,
+    pub name: String,
+    pub kind: RequesterKind,
+    pub country: Symbol,
+    pub accredited_at: u64,
+    pub predecessor: Address,
+}
+
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResharingStarted {

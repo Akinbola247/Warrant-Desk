@@ -164,14 +164,14 @@ export async function buildServer(s: Services) {
   const orgNameLocked = async (orgId: string, kind: string) => {
     if (kind === 'business') return (await kyc.status({ orgId })).status === 'approved';
     if (kind !== 'authority' && kind !== 'custodian') return false;
-    const event = kind === 'authority' ? 'requester_accredited' : 'custodian_seated';
+    const events = kind === 'authority' ? ['requester_accredited', 'requester_carried_over'] : ['custodian_seated', 'seat_carried_over'];
     const hit = await db.query(
       `select 1 from accounts a
        join event_accounts ea on ea.account = a.address
        join events e on e.id = ea.event_id
-       where a.org_id = $1 and e.contract_id = $2 and e.name = $3
+       where a.org_id = $1 and e.contract_id = $2 and e.name = any($3)
        limit 1`,
-      [orgId, cfg.chain.contracts.registry, event],
+      [orgId, cfg.chain.contracts.registry, events],
     );
     return Boolean(hit.rowCount);
   };

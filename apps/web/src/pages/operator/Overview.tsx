@@ -43,7 +43,7 @@ function System({ s }: { s: OpStatus }) {
               {gone ? <Note tone="bad" title="Something has run out">It is restored automatically at the next check. Until then, parts of the product may not work.</Note> : low && <Note tone="warn" title="Something runs out in less than a week">It should have been extended already. Check that the paying accounts hold enough XLM.</Note>}
               <Table
                 cols={['Nearest to running out', 'Kind', 'n:Days left']}
-                rows={u.soonest.map((e) => ({ key: e.kind + e.label, cells: [e.label, e.kind === 'code' ? 'Contract code' : 'Contract', e.archived ? <Tag tone="bad">Run out</Tag> : <span className={(e.days_left ?? 0) < 7 ? 'neg' : ''}>{Math.max(0, e.days_left ?? 0).toFixed(1)}</span>] }))}
+                rows={u.soonest.map((e) => ({ key: e.kind + e.label, cells: [e.label, e.kind === 'code' ? 'Contract code' : e.kind === 'data' ? 'Stored value' : 'Contract', e.archived ? <Tag tone="bad">Run out</Tag> : <span className={(e.days_left ?? 0) < 7 ? 'neg' : ''}>{Math.max(0, e.days_left ?? 0).toFixed(1)}</span>] }))}
                 foot={`Checked every six hours. Anything under 30 days is extended to 90. ${plural(u.watched, 'entry', 'entries')} watched${u.checkedAt ? `, checked ${ago(u.checkedAt)}` : ''}. ${xlm(n.rent_90d, 1)} XLM paid in 90 days.`}
               />
             </>

@@ -290,6 +290,11 @@ pub enum DataKey {
     WarrantCount,
     Refusal(u64),
     RefusalCount,
+    /// The registry this one continues, if it was carried over (see `carry_over`).
+    Predecessor,
+    /// When the council was carried over: authorities accredited later in the
+    /// predecessor are not carried.
+    CarriedAt,
 }
 
 #[contracterror]
@@ -325,4 +330,11 @@ pub enum RegistryError {
     NotRequester = 326,
     WrongAction = 327,
     SharesChangeKey = 328,
+    /// This registry already has custodians, or the registry to carry over is
+    /// not active.
+    CannotCarryOver = 329,
+    /// The predecessor's shares do not make the predecessor's key.
+    PredecessorKeyMismatch = 330,
+    /// The registry was not carried over from another.
+    NoPredecessor = 331,
 }

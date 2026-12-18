@@ -28,7 +28,7 @@ export interface OpStatus {
     running: boolean;
     watched: number;
     checkedAt: string | null;
-    soonest: { kind: 'instance' | 'code'; label: string; archived: boolean; days_left: number | null }[];
+    soonest: { kind: 'instance' | 'code' | 'data'; label: string; archived: boolean; days_left: number | null }[];
   };
 }
 

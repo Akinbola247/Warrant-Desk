@@ -576,3 +576,127 @@ fn requester_can_withdraw() {
     assert_eq!(h.reg.warrant(&id).status, WarrantStatus::Withdrawn);
     assert!(h.reg.try_vote_warrant(&id, &1, &true, &str(&h.e, "")).is_err());
 }
+
+// ------------------------------------------------------------ carrying over
+
+impl<'a> H<'a> {
+    /// A new registry over the same policy, with different settings of its own.
+    fn successor(&self) -> WarrantRegistryClient<'a> {
+        let delays = Delays { scope_change: DAY, accreditation: DAY, custodian_change: DAY };
+        let mut rules = Map::new(&self.e);
+        rules.set(RequesterKind::Court, rule(10, 0, 5));
+        let id = self.e.register(
+            WarrantRegistry,
+            (Address::generate(&self.e), self.operator.clone(), self.policy.address.clone(), AUDITOR_ID, delays, rules),
+        );
+        WarrantRegistryClient::new(&self.e, &id)
+    }
+}
+
+#[test]
+fn a_carried_over_council_keeps_its_seats_key_rules_and_authorities() {
+    let h = setup();
+    h.activate();
+    let tax = h.accredit(RequesterKind::TaxAuthority, "NG");
+    let next = h.successor();
+    next.carry_over(&h.reg.address);
+
+    assert_eq!(next.phase(), Phase::Active);
+    assert_eq!(next.epoch(), h.reg.epoch());
+    assert_eq!(next.group_key(), h.reg.group_key());
+    // The token keeps reading the key from the old registry; both serve the same one.
+    assert_eq!(next.get_key(&AUDITOR_ID), h.reg.get_key(&AUDITOR_ID));
+    for s in 1..=3u32 {
+        assert_eq!(next.custodian(&s), h.reg.custodian(&s));
+    }
+    assert_eq!(next.delays(), h.reg.delays());
+    assert_eq!(next.profile(&BASELINE), h.reg.profile(&BASELINE));
+    assert_eq!(next.predecessor(), Some(h.reg.address.clone()));
+
+    next.carry_over_requester(&tax);
+    assert_eq!(next.requester(&tax), h.reg.requester(&tax));
+
+    // The new rules apply from here: a verified account at home, and an unverified one.
+    let mut h2 = h;
+    h2.reg = next;
+    let home = h2.holder("NG");
+    let id = filed(h2.file(&tax, Subject::Named(home), 30, 0));
+    h2.approve(id);
+    assert_eq!(h2.reg.warrant(&id).status, WarrantStatus::Approved);
+    filed(h2.file(&tax, Subject::Named(Address::generate(&h2.e)), 30, 0));
+    let abroad = h2.holder("GH");
+    h2.refused_with(h2.file(&tax, Subject::Named(abroad), 30, 0), RefusalCode::OutsideJurisdiction);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #329)")]
+fn only_an_empty_registry_can_be_carried_over() {
+    let h = setup();
+    h.activate();
+    let next = h.successor();
+    next.seat_custodian(&1, &h.seats[0].account, &h.seats[0].node, &str(&h.e, "Operator Trust"), &false);
+    next.carry_over(&h.reg.address);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #329)")]
+fn a_council_still_forming_cannot_be_carried_over() {
+    let h = setup();
+    h.seat_all([false, true, true]);
+    h.successor().carry_over(&h.reg.address);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #301)")]
+fn a_registry_is_carried_over_once() {
+    let h = setup();
+    h.activate();
+    let next = h.successor();
+    next.carry_over(&h.reg.address);
+    next.carry_over(&h.reg.address);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #317)")]
+fn authorities_accredited_after_the_carry_over_stay_behind() {
+    let h = setup();
+    h.activate();
+    let next = h.successor();
+    next.carry_over(&h.reg.address);
+    h.e.ledger().set_timestamp(h.now() + 1);
+    let late = h.accredit(RequesterKind::TaxAuthority, "NG");
+    next.carry_over_requester(&late);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #317)")]
+fn suspended_authorities_are_not_carried_over() {
+    let h = setup();
+    h.activate();
+    let tax = h.accredit(RequesterKind::TaxAuthority, "NG");
+    h.reg.suspend_requester(&tax, &h.operator, &str(&h.e, "Forged order"));
+    let next = h.successor();
+    next.carry_over(&h.reg.address);
+    next.carry_over_requester(&tax);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #316)")]
+fn an_authority_is_carried_over_once() {
+    let h = setup();
+    h.activate();
+    let tax = h.accredit(RequesterKind::TaxAuthority, "NG");
+    let next = h.successor();
+    next.carry_over(&h.reg.address);
+    next.carry_over_requester(&tax);
+    next.carry_over_requester(&tax);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #331)")]
+fn a_registry_formed_on_its_own_has_nothing_to_carry() {
+    let h = setup();
+    h.activate();
+    let tax = h.accredit(RequesterKind::TaxAuthority, "NG");
+    h.successor().carry_over_requester(&tax);
+}

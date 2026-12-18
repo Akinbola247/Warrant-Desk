@@ -18,6 +18,13 @@ export interface Deployment extends Network {
      */
     legacyPolicy?: string;
     registry: string;
+    /**
+     * Where the token reads the auditor key, when that is no longer the
+     * registry: the earlier registry the current one was carried over from
+     * (the registry's `carry_over`), which holds the same key. The token was
+     * built with that address and cannot change it, so it must stay alive.
+     */
+    auditor?: string;
     token: string;
     /**
      * WebAuthn verifier the factory bakes into accounts it creates.

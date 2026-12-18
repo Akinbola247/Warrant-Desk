@@ -7,6 +7,8 @@ import type { ScopeRule } from './scope';
 export const KIND_NAMES = ['Tax authority', 'Financial regulator', 'Court', 'Law enforcement'];
 const s = (v: unknown) => String(v ?? '');
 const a = (v: unknown) => short(s(v), 5, 4);
+/** Base units (7 decimals) to whole USDC. */
+const usdc = (v: unknown) => (Number(v) / 1e7).toLocaleString('en-GB', { maximumFractionDigits: 2 });
 const days = (n: number) => `${n.toLocaleString('en-GB')} ${n === 1 ? 'day' : 'days'}`;
 
 export type Area = 'warrant' | 'council' | 'rules' | 'authority' | 'account';
@@ -19,6 +21,8 @@ export function describe(e: LogEntry, names: Map<string, string>): { area: Area;
     case 'seat_accepted': return { area: 'council', title: `Custodian ${s(f.seat)} accepted its seat` };
     case 'key_share_posted': return { area: 'council', title: `Custodian ${s(f.seat)} published its part of the disclosure key`, detail: `Key version ${s(f.epoch)}` };
     case 'network_activated': return { area: 'council', title: 'All three custodians are in place', detail: 'They made the disclosure key together. No one holds all of it' };
+    case 'council_carried_over': return { area: 'council', title: 'The council moved to a new registry contract', detail: `Same three custodians and the same disclosure key, carried over from ${a(f.predecessor)}` };
+    case 'seat_carried_over': return { area: 'council', title: `${s(f.name)} keeps custodian seat ${s(f.seat)}`, detail: `${f.independent ? 'Independent of the operator' : 'Run by the operator'}. Its part of the key is unchanged (version ${s(f.epoch)})` };
     case 'resharing_started': return { area: 'council', title: 'Custodians began splitting the key again', detail: `Key version ${s(f.epoch)}` };
     case 'shares_refreshed': return { area: 'council', title: 'Each custodian has a new key share', detail: `Key version ${s(f.epoch)}. The disclosure key itself did not change` };
     case 'proposal_created': return { area: 'council', title: `Proposal #${s(f.id)} opened`, detail: proposalTitle(f.action, names) };
@@ -31,6 +35,7 @@ export function describe(e: LogEntry, names: Map<string, string>): { area: Area;
     case 'profile_set': return { area: 'rules', title: `The “${s(f.name)}” rule set was changed` };
     case 'country_assigned': return { area: 'rules', title: `${countryName(s(f.country))} now uses the “${s(f.profile)}” rule set` };
     case 'requester_accredited': return { area: 'authority', title: `${s(f.name)} was approved to file warrants`, detail: `${KIND_NAMES[Number(f.kind)] ?? 'Authority'}, ${countryName(s(f.country))}` };
+    case 'requester_carried_over': return { area: 'authority', title: `${s(f.name)} keeps its approval to file warrants`, detail: `${KIND_NAMES[Number(f.kind)] ?? 'Authority'}, ${countryName(s(f.country))}. Approved by the custodians on ${unixDate(Number(f.accredited_at))}, carried over from the earlier registry` };
     case 'requester_suspended': return { area: 'authority', title: `${who(f.requester)} was suspended`, detail: s(f.reason) };
     case 'warrant_filed': {
       const p = periodOf({ from: Number(f.from), to: Number(f.to) });
@@ -51,7 +56,8 @@ export function describe(e: LogEntry, names: Map<string, string>): { area: Area;
     case 'verification_revoked': return { area: 'account', title: `The verification of account ${a(f.account)} was removed`, detail: s(f.reason) };
     case 'account_denied': return { area: 'account', title: `Account ${a(f.account)} was blocked`, detail: s(f.reason) };
     case 'account_undenied': return { area: 'account', title: `Account ${a(f.account)} was unblocked`, detail: s(f.reason) };
-    case 'limits_changed': return { area: 'rules', title: 'The monthly limits were changed' };
+    case 'limits_changed': return { area: 'rules', title: 'The monthly limits were changed', detail: `Basic verification: ${usdc(f.basic_monthly)} USDC a month in and the same out. Full verification: ${f.full_monthly == null ? 'no limit' : `${usdc(f.full_monthly)} USDC`}` };
+    case 'auditor_registered': return { area: 'council', title: 'The disclosure key was put on record', detail: 'Every payment amount is also encrypted to it, so that approved warrants can be answered' };
     default: return { area: 'rules', title: e.name.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) };
   }
 }
