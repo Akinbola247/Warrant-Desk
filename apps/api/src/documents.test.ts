@@ -256,12 +256,37 @@ describe('asking the authority for its order', () => {
     expect((await ask(c1, 99)).statusCode).toBe(404);
   });
 
-  it('waits until the custodian’s own passkey can receive the file', async () => {
+  it('waits until the custodian’s own passkey can receive the file, then asks by itself and the file is passed on', async () => {
     const unready = await person('Unready', { ready: false });
     const second = (await db.query(`select id from organizations where legal_name = 'Second'`)).rows[0].id;
     await db.query('insert into memberships (user_id, org_id, role) values ($1, $2, $3)', [unready.id, second, 'admin']);
     await file(23, authority.account, files.fingerprintOf(new TextEncoder().encode('order seven')));
     expect((await ask(unready, 23)).json().error).toMatch(/cannot receive documents yet/);
+
+    const hash = files.fingerprintOf(new TextEncoder().encode('order eight'));
+    await file(24, authority.account, hash);
+    expect((await add(officer, 'order', authority.id, 'order eight')).res.statusCode).toBe(200);
+    sent.length = 0;
+    await getReady(unready);
+    // Becoming ready asks the officer for every pending order sent before; an order never sent is not asked for.
+    const subjects = sent.map((m) => m.subject);
+    expect(subjects).toContain('Second needs the signed order of warrant #24');
+    expect(subjects.join()).not.toContain('#23');
+    expect((await asked(unready, 24)).json().requests).toMatchObject([{ custodian: 'Second', answeredAt: null }]);
+
+    // Anyone who can open it finds it in what their browser passes on; nobody else does.
+    const pending = async (p: Person) => (await call(p, 'GET', '/documents/to-share')).json().documents.filter((d: { fingerprint: string }) => d.fingerprint === hash);
+    const [d] = await pending(c2);
+    expect(d.missing.map((m: { credentialId: string }) => m.credentialId)).toContain(unready.credentialId);
+    expect(await pending(officer)).toHaveLength(1);
+    for (const p of [stranger, colleague, staff, unready]) expect(await pending(p)).toEqual([]);
+    const key = files.openFileKey(c2.root, d.boxes[0].sealed, hash, c2.credentialId);
+    const keys = d.missing.map((m: { credentialId: string; publicKey: string }) => ({ credentialId: m.credentialId, sealed: files.shareFileKey(key, hash, unb64(m.publicKey), m.credentialId) }));
+    sent.length = 0;
+    expect((await call(c2, 'POST', `/documents/${d.id}/keys`, { keys })).statusCode).toBe(200);
+    expect(sent.map((m) => m.subject)).toContain('The signed order for warrant #24 was shared with you');
+    expect(await read(unready, (await orders(unready, hash)).json().documents[0])).toMatchObject({ text: 'order eight' });
+    expect(await pending(officer)).toEqual([]);
   });
 });
 

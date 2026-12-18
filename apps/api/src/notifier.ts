@@ -132,16 +132,18 @@ export class Notifier {
   /** A custodian cannot open the signed order behind a warrant and asks the authority to share it. */
   async orderRequested(r: {
     id: string; told: Person[]; custodian: string; sent: boolean; authorityOrgId: string;
-    warrant: { id: number; reference: string };
+    warrant: { id: number; reference: string }; automatic?: boolean;
   }): Promise<void> {
     const link = `${this.appOrigin}/org/${r.authorityOrgId}/warrants/${r.warrant.id}`;
     await this.deliver({
       people: r.told,
       kind: 'order_requested',
-      title: `${r.custodian} asks for the signed order of warrant #${r.warrant.id}`,
-      body: `${r.custodian}, a custodian, cannot open the signed order for warrant #${r.warrant.id} (reference ${r.warrant.reference}) and needs it to decide.\n\n`
+      title: r.automatic ? `${r.custodian} needs the signed order of warrant #${r.warrant.id}` : `${r.custodian} asks for the signed order of warrant #${r.warrant.id}`,
+      body: (r.automatic
+        ? `${r.custodian}, a custodian, set up its passkey after you sent the signed order for warrant #${r.warrant.id} (reference ${r.warrant.reference}), so it has no copy yet.\n\n`
+        : `${r.custodian}, a custodian, cannot open the signed order for warrant #${r.warrant.id} (reference ${r.warrant.reference}) and needs it to decide.\n\n`)
         + (r.sent
-          ? 'Open the warrant and choose "Share with everyone who is ready". Your passkey gives the file to the custodians only. Warrant Desk cannot open it.'
+          ? 'Sign in to Warrant Desk with your passkey: your browser shares it with them by itself. Your passkey gives the file to the custodians only, and Warrant Desk cannot open it.'
           : 'It was not sent in Warrant Desk. Open the warrant and choose the exact file you filed with. It is encrypted on your device, and only the custodians can open it.')
         + `\n\nOpen the warrant: ${link}`,
       dedupe: `order-request:${r.id}`,

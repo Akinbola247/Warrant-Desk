@@ -312,6 +312,47 @@ export class Documents {
     return (await this.putForward(d.org_id)).has(d.fingerprint) ? 'custodians were asked to vote on this paper, so it has to stay' : undefined;
   }
 
+  /**
+   * Documents this person can open that people who may read them still lack,
+   * so that their browser can pass the key on without being asked. Sharing
+   * only ever reaches a document's own readers.
+   */
+  async toShare(userId: string) {
+    const held = (await this.db.query(
+      `select distinct d.kind, d.org_id, d.fingerprint from documents d
+       join document_keys k on k.document_id = d.id join passkeys p on p.credential_id = k.credential_id
+       where p.user_id = $1 order by d.kind, d.org_id`,
+      [userId],
+    )).rows as { kind: DocumentKind; org_id: string; fingerprint: string }[];
+    const out = [];
+    for (const h of held.slice(0, 50)) {
+      const { documents } = await this.list(userId, { kind: h.kind, orgId: h.org_id, fingerprint: h.fingerprint });
+      out.push(...documents.filter((d) => d.boxes.length && d.missing.length));
+    }
+    return { documents: out };
+  }
+
+  /**
+   * When a custodian's passkey becomes able to receive files: the pending
+   * warrants whose order was sent before that, each asked for on their behalf.
+   */
+  async askForMissedOrders(userId: string) {
+    if (!(await this.custodians()).some((g) => g.people.some((p) => p.user_id === userId))) return [];
+    const asked = [];
+    for (const w of (await this.view.warrants()).filter((x) => x.status === 'pending')) {
+      try {
+        const authority = (await this.db.query(`select o.id from accounts a join organizations o on o.id = a.org_id where a.address = $1`, [w.requester])).rows[0];
+        // Only an order that was sent: one that was never sent is not something this custodian missed.
+        if (!authority || !(await this.orderOf(authority.id, w.docHash.toLowerCase()))) continue;
+        const r = await this.requestOrder(userId, w.id);
+        if (r.told.length) asked.push(r);
+      } catch (err) {
+        if (!(err instanceof DocumentError)) throw err;
+      }
+    }
+    return asked;
+  }
+
   // ------------------------------------------------------------ asking an authority for its order
 
   private async orderOf(orgId: string, fingerprint: string) {

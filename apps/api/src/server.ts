@@ -444,6 +444,13 @@ export async function buildServer(s: Services) {
     // The key follows from the passkey, so it never changes; a different one means a different secret.
     if (pk.sealing_key && pk.sealing_key !== publicKey) throw new HttpError(409, 'this passkey already has a different sealing key');
     await db.query('update passkeys set sealing_key = $2 where credential_id = $1', [credentialId, publicKey]);
+    if (!pk.sealing_key) {
+      // A custodian ready only now may have missed orders sent before: ask for each on their behalf.
+      for (const r of await documents.askForMissedOrders(userId)) {
+        await audit(userId, 'order.requested', r.authorityOrgId, { warrant: r.warrant.id, custodianOrgId: r.custodianOrgId, told: r.told.length, automatic: true });
+        await notifier.orderRequested({ ...r, automatic: true });
+      }
+    }
     return { ok: true };
   });
 
@@ -565,6 +572,9 @@ export async function buildServer(s: Services) {
     const q = z.object({ kind: documentKind, orgId: z.string().uuid() }).parse(req.query);
     return documents.recipients(userId, q.kind, q.orgId);
   });
+
+  /** What this person's browser can share on, without asking them, with readers who became ready later. */
+  app.get('/documents/to-share', async (req) => documents.toShare(await requireUser(req)));
 
   app.get('/documents', async (req) => {
     const userId = await requireUser(req);

@@ -54,8 +54,13 @@ const toB64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 
 /** Publishes this passkey's sealing key, so account keys can be sealed to it. One passkey prompt. */
 export async function setUpReceiving(credentialId: string) {
-  const [{ sealingKeypair }, { root }] = await Promise.all([import('@warrant-desk/sdk/files'), passkeyRoot([credentialId])]);
-  await api(`/me/passkeys/${credentialId}/sealing-key`, { publicKey: toB64(sealingKeypair(root).publicKey) }, 'PUT');
+  return setUpReceivingAny([credentialId]);
+}
+
+/** The same, with whichever of these passkeys the person confirms with on this device. */
+export async function setUpReceivingAny(credentialIds: string[]) {
+  const [{ sealingKeypair }, { id, root }] = await Promise.all([import('@warrant-desk/sdk/files'), passkeyRoot(credentialIds)]);
+  await api(`/me/passkeys/${id}/sealing-key`, { publicKey: toB64(sealingKeypair(root).publicKey) }, 'PUT');
 }
 
 /**

@@ -6,7 +6,7 @@
 import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, type Me, api, apiBytes, heldPasskey, me as fetchMe, passkeyRoot } from './client';
-import { setUpReceiving } from './access';
+import { setUpReceiving, setUpReceivingAny } from './access';
 import { sha256Hex } from './format';
 
 export type DocumentKind = 'order' | 'business' | 'authority';
@@ -124,6 +124,48 @@ export function useReadyForDocuments(me: Me | null | undefined) {
     // Harmless if it fails: it is tried again on the next visit, and by the pages that need it.
     void setUpReceiving(needs).then(() => Promise.all(['me', 'documents', 'access'].map((k) => qc.invalidateQueries({ queryKey: [k] }))), () => undefined);
   }, [needs, qc]);
+}
+
+/** Whether this person's own passkey can receive documents, and a way to make it so. */
+export const canReceive = (me: Me | null | undefined) => Boolean(me?.passkeys.some((p) => p.can_receive));
+export async function setUpThisDevice(me: Me) {
+  await setUpReceivingAny(me.passkeys.map((p) => p.credential_id));
+}
+
+/** People whose work needs documents sent to them: custodians and Warrant Desk's staff. */
+export const receivesDocuments = (me: Me | null | undefined) =>
+  Boolean(me?.organizations.some((o) => (o.kind === 'custodian' || o.kind === 'operator') && o.role !== 'member'));
+
+/**
+ * Passes document keys on, in the background, to readers who became ready
+ * after a file was sent. It uses the passkey this tab signed in with, so it
+ * never prompts; documents locked to another passkey wait for that one.
+ */
+export function useShareInBackground(me: Me | null | undefined) {
+  const qc = useQueryClient();
+  const held = heldPasskey()?.id;
+  const ready = Boolean(held && me?.passkeys.some((p) => p.credential_id === held && p.can_receive));
+  const pending = useQuery({
+    queryKey: ['documents', 'to-share'],
+    queryFn: () => api<{ documents: Doc[] }>('/documents/to-share').then((r) => r.documents),
+    enabled: ready,
+    refetchInterval: 60_000,
+  });
+  useEffect(() => {
+    const docs = (pending.data ?? []).filter((d) => d.boxes.some((b) => b.credentialId === held));
+    if (!docs.length) return;
+    let stopped = false;
+    void (async () => {
+      let shared = 0;
+      for (const d of docs) {
+        if (stopped) return;
+        // Harmless if one fails: it is tried again on the next pass.
+        shared += await shareOn(d).catch(() => 0);
+      }
+      if (shared) await Promise.all(['documents', 'order-requests'].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+    })();
+    return () => { stopped = true; };
+  }, [pending.data, held, qc]);
 }
 
 /** Encrypts a file and sends it. The people it is for can then open it, and nobody else. */

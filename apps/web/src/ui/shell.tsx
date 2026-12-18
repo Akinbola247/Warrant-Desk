@@ -4,7 +4,8 @@ import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react
 import { useQueryClient } from '@tanstack/react-query';
 import { api, chain, signOut } from '../lib/client';
 import { lock } from '../lib/wallet-lock';
-import { useReadyForDocuments } from '../lib/documents';
+import { useReadyForDocuments, useShareInBackground } from '../lib/documents';
+import { ReceiveSetupBanner } from './documents';
 import { useMe, useNotices, useWarrants } from '../lib/queries';
 import { KIND_LABEL, type NavItem, PUBLIC_NAV, type Workspace, homeOf, navFor, noticePath, useAttention, useWorkspace, waitingIn } from '../lib/workspace';
 import { ago } from '../lib/format';
@@ -202,6 +203,7 @@ export function AppShell() {
   const isPublic = loc.pathname.startsWith('/public');
   usePageOpened(scroller);
   useReadyForDocuments(me.data);
+  useShareInBackground(me.data);
   useEffect(() => setDrawer(false), [loc.pathname]);
   useEffect(() => {
     if (!drawer) return;
@@ -260,6 +262,7 @@ export function AppShell() {
           <main className="page" id="main">
             {atHome && <TourHost key={ws.kind} />}
             {isPublic && <PublicTabs />}
+            {!isPublic && <ReceiveSetupBanner />}
             <Suspense fallback={<Loading lines={6} big />}><Outlet /></Suspense>
           </main>
         </div>

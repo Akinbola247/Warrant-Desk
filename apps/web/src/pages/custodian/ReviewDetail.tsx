@@ -4,13 +4,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { read as readContract } from '@warrant-desk/chain';
 import { chain } from '../../lib/client';
 import { date, dateTime, periodOf, plural, sha256Hex, unixDate } from '../../lib/format';
-import { useRequesters, useRules, useWarrants } from '../../lib/queries';
+import { useMe, useRequesters, useRules, useWarrants } from '../../lib/queries';
 import { voteWarrant } from '../../lib/registry';
 import { scopeRule } from '../../lib/scope';
 import { useOrgContext } from '../../lib/useOrg';
-import { requestOrder, useDocuments, useOrderRequests } from '../../lib/documents';
+import { canReceive, requestOrder, useDocuments, useOrderRequests } from '../../lib/documents';
 import { KIND_INDEX } from '../../ui/approval';
-import { FileInput, OpenedActions, useOpened } from '../../ui/documents';
+import { FileInput, OpenedActions, ReceiveButton, useOpened } from '../../ui/documents';
 import { AreaField, Btn, Check, Checks, Dialog, Empty, ErrorNote, Failed, Head, Icon, KV, Lnk, Loading, Note, Sec, WarrantTag, toast, useAction } from '../../ui/kit';
 import { NotFound } from '../../ui/shell';
 import { Decisions, OnRecord, WarrantPaper, seatName } from '../../ui/warrant';
@@ -47,6 +47,7 @@ export default function ReviewDetail() {
   const { id } = useParams();
   const ctx = useOrgContext();
   const qc = useQueryClient();
+  const me = useMe();
   const warrants = useWarrants();
   const requesters = useRequesters();
   const rules = useRules();
@@ -137,7 +138,11 @@ export default function ReviewDetail() {
               <Note title="You cannot open the order">{seat ? 'Owners, admins and officers of a custodian can.' : 'Only custodians who hold a seat can.'}</Note>
             ) : order ? (
               <>
-                <Note tone="warn" title="The order was sent before your passkey could receive it">It is shared with you the next time another custodian opens it, or when the authority shares it from the warrant’s page.</Note>
+                {canReceive(me.data) ? (
+                  <Note tone="info" title="The order is on its way to you">Your passkey could receive files only after {w.requesterName ?? 'the authority'} sent it. It reaches you by itself as soon as the officer who filed, or another custodian, is signed in to Warrant Desk. This page updates when it arrives.</Note>
+                ) : (
+                  <Note tone="warn" title="Set up your passkey to receive the order" action={<ReceiveButton />}>It is encrypted to each custodian’s passkey, and yours cannot receive files yet. After this one step it reaches you by itself.</Note>
+                )}
                 <AskForOrder warrant={w.id} authority={w.requesterName ?? 'the authority'} pending={w.status === 'pending'} />
               </>
             ) : orders.isError ? (

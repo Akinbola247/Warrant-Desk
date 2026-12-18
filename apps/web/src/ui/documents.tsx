@@ -1,7 +1,9 @@
 /** Encrypted documents on a page: adding, opening and who can read them. */
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ACCEPT, type Doc, type DocumentKind, MAX_MB, type Opened, type Readers, addDocument, openDocument, removeDocument, shareOn, unsendable, useDocumentName, useDocuments } from '../lib/documents';
+import { useLocation } from 'react-router-dom';
+import { ACCEPT, type Doc, type DocumentKind, MAX_MB, type Opened, type Readers, addDocument, canReceive, openDocument, receivesDocuments, removeDocument, setUpThisDevice, shareOn, unsendable, useDocumentName, useDocuments } from '../lib/documents';
+import { useMe } from '../lib/queries';
 import { date } from '../lib/format';
 import { Await, Btn, type CheckState, Checks, Dialog, ErrorNote, Icon, Note, toast, useAction } from './kit';
 
@@ -131,4 +133,37 @@ export function OrderReaders({ d }: { d: Doc }) {
   const waiting = d.readers.filter((r) => !r.able);
   if (!waiting.length) return <Note tone="ok" title="All three custodians can open the signed order">Only they and you can. Warrant Desk stores it encrypted and cannot read it.</Note>;
   return <Note tone="warn" title={`${waiting.map((r) => r.name).join(' and ')} cannot open the order yet`}>Someone there has to sign in to Warrant Desk first. Then you can share it from the warrant’s page, or another custodian can by opening it. You can also send them the file yourself.</Note>;
+}
+
+/** Publishes this device's receiving key with one passkey confirmation. */
+export function ReceiveButton({ label = 'Set up now' }: { label?: string }) {
+  const qc = useQueryClient();
+  const me = useMe().data;
+  const setUp = useAction(async () => {
+    await setUpThisDevice(me!);
+    await Promise.all(['me', 'documents', 'order-requests'].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+    toast('Done. Documents sent to you can now reach you.');
+  });
+  return (
+    <>
+      <Btn sm kind="pri" icon="finger" busy={setUp.busy} disabled={!me} onClick={() => { setUp.setError(null); setUp.run(); }}>{setUp.busy ? 'Setting up…' : label}</Btn>
+      <ErrorNote error={setUp.error} />
+    </>
+  );
+}
+
+/**
+ * For custodians and staff whose passkey cannot receive documents yet: a
+ * signed order sent now would not reach them, so it asks for the one step.
+ */
+export function ReceiveSetupBanner() {
+  const me = useMe().data;
+  const { pathname } = useLocation();
+  // A warrant's review page says the same next to the order.
+  if (!me || !receivesDocuments(me) || canReceive(me) || /\/review\/\d+/.test(pathname)) return null;
+  return (
+    <Note tone="warn" title="Set up your passkey to receive documents" action={<ReceiveButton />}>
+      Signed orders and papers are encrypted to each reader’s passkey. Yours cannot receive them yet, so a file sent now would miss you. It takes one confirmation with your passkey.
+    </Note>
+  );
 }
