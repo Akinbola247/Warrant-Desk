@@ -678,8 +678,12 @@ The roles (admin, KYC service, compliance desk, operator and three relayer chann
 scripts/production.sh bootstrap --email you@example.org --name "Operator Ltd" --country GB
 scripts/production.sh seat --owner you@example.org --country GB \
   --names "Seat One Ltd|Seat Two Ltd|Seat Three Ltd" --independence "o,i,i"
+scripts/production.sh authorities --owner you@example.org \
+  --authority "Example Revenue Office;GB;tax_authority" --authority "Example Court;DE;court"
 scripts/production.sh status
 ```
+
+`authorities` only creates the organizations and makes the owner a member (or emails them an invitation if they have no account yet). Approval is still the custodians' decision: the owner adds the authority's papers, the operator proposes it, and two custodians vote.
 
 Each node's state key is in `.council/production/` (gitignored). Back it up offline: with the node's volume, it is that seat's key share.
 
