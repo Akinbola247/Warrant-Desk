@@ -8,6 +8,9 @@
 #   scripts/production.sh seat --owner <email> --country <CC> \
 #        --names "<seat 1>|<seat 2>|<seat 3>" --independence "<i|o>,<i|o>,<i|o>"
 #                                   create the custodian organizations and seat the Fly nodes
+#   scripts/production.sh authorities --owner <email> --authority "<name>;<CC>;<kind>" [...]
+#                                   create authority organizations owned by <email>
+#                                   (kind: tax_authority|financial_regulator|court|law_enforcement)
 #   scripts/production.sh status    health of the site and the three nodes
 #
 # The owner of the custodian organizations must have signed up on the live
@@ -60,6 +63,7 @@ cmd=${1:-}; shift || true
 case "$cmd" in
   bootstrap) remote bootstrap "$@" ;;
   seat) seat "$@" ;;
+  authorities) remote authorities "$@" ;;
   status) status ;;
-  *) sed -n '2,15p' "$0"; exit 1 ;;
+  *) sed -n '2,18p' "$0"; exit 1 ;;
 esac
