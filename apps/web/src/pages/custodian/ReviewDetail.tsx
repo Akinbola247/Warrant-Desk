@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { read as readContract } from '@warrant-desk/chain';
+import { chain } from '../../lib/client';
 import { date, periodOf, plural, sha256Hex, unixDate } from '../../lib/format';
 import { useRequesters, useRules, useWarrants } from '../../lib/queries';
 import { voteWarrant } from '../../lib/registry';
@@ -32,6 +34,14 @@ export default function ReviewDetail() {
   const w = warrants.data?.warrants.find((x) => x.id === Number(id));
   const orders = useDocuments({ kind: 'order', account: w?.requester, fingerprint: w?.docHash.toLowerCase() }, Boolean(w));
   const order = orders.data?.[0];
+  // The subject's verified country, if any: an unverified account may be named by any approved authority.
+  const subjectAccount = w?.subject.named ?? w?.revealed ?? undefined;
+  const subjectCountry = useQuery({
+    queryKey: ['country-of', subjectAccount],
+    queryFn: async () => (await readContract<string | null | undefined>(chain, chain.contracts.policy, 'country_of', { account: subjectAccount! })) ?? null,
+    enabled: Boolean(subjectAccount),
+    staleTime: 60_000,
+  });
   // Opening it here proves it is the file named on Stellar: nothing else opens.
   const doc = local ?? (opened ? { name: opened.name, match: true } : null);
 
@@ -133,7 +143,7 @@ export default function ReviewDetail() {
             <Checks items={[
               r ? [r.status === 'active' ? 'ok' : 'bad', r.status === 'active' ? 'The authority is approved to file' : 'The authority has since been suspended', `Approved ${date(r.accreditedAt)}`] : ['ok', 'The authority was approved when it filed'],
               rule ? [p.days <= rule.max_window_days ? 'ok' : 'warn', p.days <= rule.max_window_days ? 'The dates are within the limit' : 'The dates are longer than today’s limit', `${p.days} of ${plural(rule.max_window_days, 'day')}`] : ['ok', 'The dates were within the limit when it was filed', plural(p.days, 'day')],
-              hidden ? ['todo', 'The account’s country', 'Hidden for now. It is checked when the records are opened'] : w.violation ? ['bad', 'The account is not in the authority’s country'] : ['ok', 'The account is verified in the authority’s country'],
+              hidden ? ['todo', 'The account’s country', 'Hidden for now. It is checked when the records are opened'] : w.violation ? ['bad', 'The account is not in the authority’s country'] : subjectCountry.data === null ? ['ok', 'The account is not verified', 'It has no country on record, so any approved authority may ask about it'] : ['ok', 'The account is verified in the authority’s country'],
             ]} />
           </Sec>
         </div>

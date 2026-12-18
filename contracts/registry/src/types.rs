@@ -231,6 +231,8 @@ pub enum RefusalCode {
     // Refused by the registry at filing.
     RequesterNotAccredited = 1,
     RequesterSuspended = 2,
+    /// No longer returned: an account never verified may be named by any
+    /// accredited authority. Kept so that past refusals still decode.
     SubjectNotVerified = 3,
     OutsideJurisdiction = 4,
     KindNotPermitted = 5,

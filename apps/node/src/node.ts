@@ -262,8 +262,11 @@ export class CustodianNode {
       if (hex(sha256(subjectPreimage(opening.subject, opening.salt))) !== hex(w.subject.sealed)) {
         return this.refuse(id, NodeRefusal.RequestOutsideScope, 'the account given does not match the sealed subject');
       }
-      if ((await this.registry.countryOf(opening.subject)) !== requester.country) {
-        return this.refuse(id, NodeRefusal.RequestOutsideScope, `the sealed subject is not verified in ${requester.country}`);
+      // A verified subject must be in the authority's country. One never
+      // verified has no country on record, as the registry allows at filing.
+      const country = await this.registry.countryOf(opening.subject);
+      if (country !== undefined && country !== requester.country) {
+        return this.refuse(id, NodeRefusal.RequestOutsideScope, `the sealed subject is verified in ${country}, not ${requester.country}`);
       }
       subject = opening.subject;
       keep = { subject, salt: hex(opening.salt) };

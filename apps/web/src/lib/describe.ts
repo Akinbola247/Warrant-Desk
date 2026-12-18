@@ -60,7 +60,7 @@ export function describe(e: LogEntry, names: Map<string, string>): { area: Area;
 export const REFUSAL_REASONS: Record<number, string> = {
   1: 'The authority is not approved to file',
   2: 'The authority is suspended',
-  3: 'The account is not verified, so no warrant can be filed about it',
+  3: 'The account was not verified (a rule of earlier contracts)',
   4: 'The account was verified in another country',
   5: 'This kind of authority may not file in that country',
   6: 'The dates are not valid. They must end no later than today',
@@ -105,7 +105,7 @@ export function proposalMeaning(action: unknown, seats: { seat: number; custodia
     case 'AccreditRequester': {
       const app = (v[1] ?? {}) as Fields;
       const where = theCountry(s(app.country));
-      return [`If it passes, this ${(KIND_NAMES[Number(app.kind)] ?? 'authority').toLowerCase()} in ${where} can file warrants about accounts verified in ${where}.`];
+      return [`If it passes, this ${(KIND_NAMES[Number(app.kind)] ?? 'authority').toLowerCase()} in ${where} can file warrants about accounts verified in ${where}, and about accounts that are not verified.`];
     }
     case 'SetProfile': {
       const rules = (v[1] ?? {}) as Record<string, ScopeRule>;

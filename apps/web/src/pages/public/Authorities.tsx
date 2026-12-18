@@ -8,7 +8,7 @@ export default function Authorities() {
   const warrants = useWarrants().data?.warrants;
   return (
     <>
-      <Head title="Who is allowed to ask" sub="Custodians vote on every authority before it can file a warrant. Each can ask only about accounts verified in its own country." />
+      <Head title="Who is allowed to ask" sub="Custodians vote on every authority before it can file a warrant. Each can ask about accounts verified in its own country, or about accounts that are not verified." />
       <Await q={requesters} what="The authorities could not be loaded">
         {({ requesters: list }) => (!list.length ? <Empty icon="scale" title="No authority has been approved yet">Until one is, nobody can file a warrant.</Empty> : (
           <Table

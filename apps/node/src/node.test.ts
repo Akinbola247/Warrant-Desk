@@ -296,6 +296,26 @@ describe('custodian nodes', () => {
     expect(reg.warrants.get(4n)!.revealed).toBe(ada);
   });
 
+  it('discloses about a sealed subject that was never verified, but not one verified elsewhere', async () => {
+    const t = now();
+    const stranger = Keypair.random().publicKey();
+    const kofi = Keypair.random().publicKey();
+    reg.countries.set(kofi, 'GH');
+    for (const [id, who] of [[6n, stranger], [7n, kofi]] as const) {
+      const salt = randomBytes(32);
+      reg.file({
+        id, requester, subject: { sealed: sha256(subjectPreimage(who, salt)) }, from: t - 30 * DAY, to: t - DAY,
+        embargoUntil: t + 3600, deliveryKey: box.x25519Keypair().publicKey, status: WarrantStatus.Approved,
+      });
+      const r = await post(1, id, { subject: who, salt: salt.toString('hex') });
+      if (who === stranger) expect(r.status).toBe(200);
+      else {
+        expect(r.status).toBe(403);
+        expect(r.body.refusal?.code).toBe(20);
+      }
+    }
+  });
+
   it('hands a replaced seat a fresh share of the same key', async () => {
     const before = Buffer.from(reg.groupKey!).toString('hex');
     const old = running.get(3)!;

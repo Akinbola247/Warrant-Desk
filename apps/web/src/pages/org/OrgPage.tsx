@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/client';
-import { countryName } from '../../lib/countries';
+import { countryName, theCountry } from '../../lib/countries';
 import { date, dateTime, plural } from '../../lib/format';
 import { type OrgDetail, useOrg } from '../../lib/queries';
 import { type OrgContext, useOrgContext } from '../../lib/useOrg';
@@ -97,7 +97,7 @@ function Approval({ ctx }: { ctx: OrgContext }) {
       {a.requester ? (
         <KV rows={[
           ['Kind of authority', KIND_LABEL[a.requester.kind]],
-          ['Can file about accounts verified in', countryName(a.requester.country)],
+          ['Can file about', `Accounts verified in ${theCountry(a.requester.country)}, and accounts that are not verified`],
           ['Approved on', date(a.requester.accreditedAt)],
           rule ? ['Longest period', plural(rule.max_window_days, 'day')] : ['Rules', 'None are in force for this country yet, so nothing can be filed'],
           rule && ['Longest delayed notice', rule.max_embargo_days ? plural(rule.max_embargo_days, 'day') : 'Not allowed. The holder is told when you file'],

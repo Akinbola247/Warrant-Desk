@@ -54,7 +54,7 @@ export default function Docs() {
         <h3>Who takes part</h3>
         <Table cols={['Who', 'What they do', 'What they cannot do']} rows={[
           { key: 'p', cells: [<b>People and businesses</b>, 'Hold money and pay each other privately', 'Hide which two accounts made a payment'] },
-          { key: 'a', cells: [<b>Authorities</b>, 'File warrants about accounts in their own country', 'See anything before two custodians approve'] },
+          { key: 'a', cells: [<b>Authorities</b>, 'File warrants about accounts verified in their own country, or not verified at all', 'See anything before two custodians approve'] },
           { key: 'c', cells: [<b>Custodians</b>, 'Vote on warrants and on changes to the rules. Each holds one of three key shares', 'Open any record alone'] },
           { key: 'w', cells: [<b>Warrant Desk</b>, 'Runs the service, checks identities and pays network fees', 'Read balances, approve warrants or move anyone’s money'] },
         ]} />
@@ -84,7 +84,7 @@ export default function Docs() {
         <h3>Monthly limits</h3>
         <p>{tiers.open ? `Until you verify, you can move ${tiers.open} USDC in and ${tiers.open} USDC out each month.` : 'Until you verify, there is a monthly limit on moving money in and out.'} {tiers.verified ? `Once you are verified it is ${tiers.verified} USDC each way.` : 'Once you are verified there is no limit.'} Private payments never count.</p>
         <h3>Verifying your identity</h3>
-        <p>This is optional. You use the Self app and a passport or ID card with a chip. We learn that you are 18 or over, that you are not on a sanctions list, and which country issued the document. We do not receive your name, document number or photo from it. Once you are verified, approved authorities in that country can file warrants about your account.</p>
+        <p>This is optional. You use the Self app and a passport or ID card with a chip. We learn that you are 18 or over, that you are not on a sanctions list, and which country issued the document. We do not receive your name, document number or photo from it. Once you are verified, only approved authorities in that country can file warrants about your account. An account that is not verified has no country on record, so any approved authority can file about it. Either way, two custodians must approve before anything is shown.</p>
       </>
     ) },
     { id: 'privacy', title: 'What is private', body: (
@@ -130,7 +130,7 @@ export default function Docs() {
         ]} />
         <h3>Filing a warrant</h3>
         <Steps items={[
-          ['Enter the account and the dates', 'One account and one period for each warrant. The form checks both against your country’s rules.'],
+          ['Enter the account and the dates', 'One account and one period for each warrant. The form checks both against your country’s rules. A verified account must be verified in your country; one that is not verified can be named by any approved authority.'],
           ['Choose the signed order', `A PDF, JPEG or PNG up to ${MAX_MB} MB is encrypted and sent to the custodians when you file. You can file with any other file, but then you send it to them yourself.`],
           ['File', 'The warrant is public at once and cannot be deleted. You can withdraw it before a decision.'],
           ['Open the records', 'After two approvals, use the same passkey you filed with. The records open in your browser, and you can save them.'],

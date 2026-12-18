@@ -697,9 +697,13 @@ impl WarrantRegistry {
                 if embargo_days > 0 {
                     return Err(RefusalCode::EmbargoNeedsSealedSubject);
                 }
-                let country = Self::policy(e).country_of(account).ok_or(RefusalCode::SubjectNotVerified)?;
-                if country != r.country {
-                    return Err(RefusalCode::OutsideJurisdiction);
+                // A verified account belongs to its country's authorities. An
+                // account never verified has no country on record, so any
+                // accredited authority may file; two custodians still decide.
+                if let Some(country) = Self::policy(e).country_of(account) {
+                    if country != r.country {
+                        return Err(RefusalCode::OutsideJurisdiction);
+                    }
                 }
             }
             Subject::Sealed(_) => {
@@ -798,7 +802,8 @@ impl WarrantRegistry {
 
     /// Reveals the subject of a sealed warrant. Anyone holding the opening may
     /// call it; it is due when the embargo ends. The jurisdiction is checked
-    /// here, and a mismatch is recorded against the warrant in public.
+    /// here, and a mismatch is recorded against the warrant in public. An
+    /// account that was never verified has no country and cannot mismatch.
     pub fn reveal_subject(e: &Env, id: u64, subject: Address, salt: BytesN<32>) {
         let mut w = load_warrant(e, id);
         let Subject::Sealed(commitment) = &w.subject else {
@@ -815,7 +820,9 @@ impl WarrantRegistry {
         }
         let r: Requester = get(e, &DataKey::Requester(w.requester.clone())).unwrap();
         let subject_country = Self::policy(e).country_of(&subject);
-        if subject_country.as_ref() != Some(&r.country) {
+        // Unverified accounts have no country, so they are outside nobody's
+        // jurisdiction, as at filing.
+        if subject_country.as_ref().is_some_and(|c| *c != r.country) {
             w.violation = true;
             JurisdictionViolation { id, subject: subject.clone(), requester_country: r.country, subject_country }
                 .publish(e);

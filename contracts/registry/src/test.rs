@@ -404,7 +404,6 @@ fn refusals_are_recorded_not_thrown() {
 
     h.refused_with(h.file(&firs, Subject::Named(gh), 30, 0), RefusalCode::OutsideJurisdiction);
     h.refused_with(h.file(&firs, Subject::Named(ng.clone()), 400, 0), RefusalCode::WindowTooLong);
-    h.refused_with(h.file(&firs, Subject::Named(Address::generate(&h.e)), 30, 0), RefusalCode::SubjectNotVerified);
     h.refused_with(h.file(&firs, Subject::Named(ng.clone()), 30, 10), RefusalCode::EmbargoNeedsSealedSubject);
     // Tax authorities may not seal a warrant under the baseline profile.
     h.refused_with(h.file(&firs, Subject::Sealed(hash(&h.e, 5)), 30, 10), RefusalCode::EmbargoTooLong);
@@ -428,7 +427,7 @@ fn refusals_are_recorded_not_thrown() {
     );
     h.refused_with(f, RefusalCode::NoDocument);
 
-    assert_eq!(h.reg.refusal_count(), 9);
+    assert_eq!(h.reg.refusal_count(), 8);
     assert_eq!(h.reg.warrant_count(), 0);
 }
 
@@ -529,6 +528,29 @@ fn sealed_warrant_is_checked_at_reveal() {
     let bad = filed(h.file(&sec, Subject::Sealed(seal(&h.e, &kofi, &salt)), 90, 60));
     h.reg.reveal_subject(&bad, &kofi, &salt);
     assert!(h.reg.warrant(&bad).violation);
+
+    // An account never verified has no country, so revealing it is no violation.
+    let stranger = Address::generate(&h.e);
+    let salt = hash(&h.e, 8);
+    let open = filed(h.file(&sec, Subject::Sealed(seal(&h.e, &stranger, &salt)), 90, 60));
+    h.reg.reveal_subject(&open, &stranger, &salt);
+    assert!(!h.reg.warrant(&open).violation);
+}
+
+#[test]
+fn unverified_accounts_can_be_named_by_any_authority() {
+    let h = setup();
+    h.activate();
+    let firs = h.accredit(RequesterKind::TaxAuthority, "NG");
+    let gra = h.accredit(RequesterKind::TaxAuthority, "GH");
+    let stranger = Address::generate(&h.e);
+    // No country on record: authorities of either country may file.
+    filed(h.file(&firs, Subject::Named(stranger.clone()), 30, 0));
+    filed(h.file(&gra, Subject::Named(stranger), 30, 0));
+    // A verified account still belongs to its own country's authorities only.
+    let gh = h.holder("GH");
+    h.refused_with(h.file(&firs, Subject::Named(gh.clone()), 30, 0), RefusalCode::OutsideJurisdiction);
+    filed(h.file(&gra, Subject::Named(gh), 30, 0));
 }
 
 #[test]

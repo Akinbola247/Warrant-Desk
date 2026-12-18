@@ -52,6 +52,8 @@ export default function NewWarrant() {
   const [days, setDays] = useState('30');
   const [filed, setFiled] = useState<number | null>(null);
   const [refused, setRefused] = useState<{ code?: number } | null>(null);
+  /** The account has no verified country, so any approved authority may name it. */
+  const [unverified, setUnverified] = useState(false);
 
   const country = a.requester?.country ?? '';
   const who = subject.trim();
@@ -69,8 +71,8 @@ export default function NewWarrant() {
       else {
         // Not verified reads as nothing; a check that could not be made is left to the contract.
         const c = await read<string | null | undefined>(chain, chain.contracts.policy, 'country_of', { account: who }).catch(() => false as const);
-        if (c === null || c === undefined) e.subject = 'This account is not verified, so a warrant cannot be filed about it.';
-        else if (c && c !== country) e.subject = `This account was verified in ${theCountry(c)}. You can only file about accounts verified in ${theCountry(country)}.`;
+        setUnverified(c === null || c === undefined);
+        if (c && c !== country) e.subject = `This account was verified in ${theCountry(c)}. You can only file about accounts verified in ${theCountry(country)}.`;
       }
     } else if (step === 1) {
       if (!from || !to) e.dates = 'Choose both dates.';
@@ -166,7 +168,7 @@ export default function NewWarrant() {
     () => (
       <>
         <h2>Whose records do you need?</h2>
-        <TextField label="Account address" mono placeholder="C…" value={subject} onChange={set(setSubject, 'subject')} error={bad.subject} help={`One account per warrant. It must belong to someone verified in ${theCountry(country)}.`} />
+        <TextField label="Account address" mono placeholder="C…" value={subject} onChange={set(setSubject, 'subject')} error={bad.subject} help={`One account per warrant. A verified account must be verified in ${theCountry(country)}. An account that is not verified has no country, so any approved authority may name it.`} />
       </>
     ),
     () => (
@@ -219,7 +221,7 @@ export default function NewWarrant() {
     () => (
       <>
         <h2>Check before you file</h2>
-        <KV rows={[['Account', <code>{who}</code>], ['Dates', `${shown(from)} to ${shown(to)}, ${plural(count, 'day')}`], ['Document', <>{doc?.name}<span className="under">{doc?.no ? 'You send it to the custodians yourself' : 'Sent to the custodians, encrypted, when you file'}</span></>], ['Reference', reference.trim()], ['Holder is told', later ? `Due ${due}` : 'When you file']]} />
+        <KV rows={[['Account', <><code>{who}</code>{unverified && <span className="under">Not verified, so it has no country on record</span>}</>], ['Dates', `${shown(from)} to ${shown(to)}, ${plural(count, 'day')}`], ['Document', <>{doc?.name}<span className="under">{doc?.no ? 'You send it to the custodians yourself' : 'Sent to the custodians, encrypted, when you file'}</span></>], ['Reference', reference.trim()], ['Holder is told', later ? `Due ${due}` : 'When you file']]} />
         <h3>What happens when you file</h3>
         <Checks items={[
           ['ok', 'The warrant appears on the public record at once', later ? 'With the account hidden.' : 'Including the account address.'],
