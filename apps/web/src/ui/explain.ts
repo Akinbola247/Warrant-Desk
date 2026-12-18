@@ -7,7 +7,7 @@ import { createContext, useContext } from 'react';
 
 export type FirstKey =
   | 'send' | 'withdraw' | 'merge' | 'movein' | 'payroll' | 'signing' | 'orgacct'
-  | 'file' | 'open' | 'vote' | 'kyb' | 'propose' | 'apply' | 'block';
+  | 'file' | 'open' | 'vote' | 'kyb' | 'kyc' | 'propose' | 'apply' | 'block';
 
 export type TermKey =
   | 'private' | 'arrived' | 'public' | 'usdc' | 'test' | 'passkey' | 'address' | 'warrant' | 'custodian' | 'council'

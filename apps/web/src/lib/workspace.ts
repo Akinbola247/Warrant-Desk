@@ -160,7 +160,7 @@ export function useAttention() {
   const kyb = useQuery({
     queryKey: ['op-kyb'],
     enabled: Boolean(operator),
-    queryFn: () => api<{ pending: { org_id: string; legal_name: string }[] }>('/operator/kyb'),
+    queryFn: () => api<{ pending: { org_id: string; legal_name: string }[]; people?: { user_id: string; name: string }[] }>('/operator/kyb'),
     refetchInterval: 30_000,
   });
 
@@ -224,6 +224,12 @@ export function useAttention() {
           bump('kyb', pending.length);
           bump('operator', pending.length);
           items.push({ id: 'kyb', org, tone: 'warn', icon: 'org', title: pending.length === 1 ? `${pending[0].legal_name} is waiting to be checked` : `${pending.length} businesses are waiting to be checked`, to: `/operator/${org.id}/organizations?tab=kyb`, cta: 'Review' });
+        }
+        const people = kyb.data?.people ?? [];
+        if (people.length) {
+          bump('kyb', people.length);
+          bump('operator', people.length);
+          items.push({ id: 'kyc', org, tone: 'warn', icon: 'id', title: people.length === 1 ? `${people[0].name} is waiting for an identity check` : `${people.length} people are waiting for an identity check`, to: `/operator/${org.id}/organizations?tab=people`, cta: 'Review' });
         }
         const executable = (proposals.data?.proposals ?? []).filter((p) => p.status === 'queued' && (p.executableAt ?? Infinity) <= now);
         if (executable.length) {

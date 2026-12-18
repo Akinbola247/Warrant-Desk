@@ -14,7 +14,7 @@ import { useDocuments } from '../../lib/documents';
 import { NotFound } from '../../ui/shell';
 import { KIND_LABEL } from '../../ui/warrant';
 import { ROLE, roleName } from '../org/OrgPage';
-import { type BusinessReview, type OnChain, type OpOrg, useBusinessReviews, useOpOrgs } from './api';
+import { type BusinessReview, type OnChain, type OpOrg, type PersonReview, useBusinessReviews, useOpOrgs } from './api';
 
 type Kind = 'business' | 'authority' | 'custodian';
 const KIND_TEXT: Record<Kind, [string, string]> = {
@@ -145,6 +145,56 @@ function BusinessChecks() {
   );
 }
 
+/**
+ * People waiting for the compliance desk. Only on a server without Self:
+ * there, the desk confirms who someone is by its own means.
+ */
+function PeopleChecks() {
+  const qc = useQueryClient();
+  const reviews = useBusinessReviews();
+  const [ask, setAsk] = useState<{ r: PersonReview; approve: boolean } | null>(null);
+  const [note, setNote] = useState('');
+  const decide = useAction(async () => {
+    const { r, approve } = ask!;
+    await api<{ tx: string | null }>(`/operator/people/${r.user_id}`, approve ? { approve } : { approve, note: note.trim() });
+    await qc.invalidateQueries({ queryKey: ['op-kyb'] });
+    setAsk(null);
+    toast(approve ? `${r.name} is verified. They are being emailed.` : 'Sent back. They are being emailed.');
+  });
+  const open = (r: PersonReview, approve: boolean) => { setNote(''); decide.setError(null); setAsk({ r, approve }); };
+  return (
+    <Await q={reviews} what="The identity checks could not be loaded" lines={6}>
+      {({ people }) => (
+        <>
+          <Note tone="info" title="This server does not use Self">People ask Warrant Desk to verify them instead. Confirm who they are and which country issued their passport or ID card, for example on a video call, before you verify them. Someone else at the desk must check you.</Note>
+          {people.length ? people.map((r) => (
+            <article className="prop" key={r.user_id}>
+              <div className="sec-h"><div><h3>{r.name}</h3><p>Asked {ago(r.submitted_at)}. Joined {ago(r.joined_at)}</p></div><Tag tone="warn">To check</Tag></div>
+              <KV rows={[['Email', r.email], ['Country of their document', countryName(r.country)]]} />
+              <p><b>Check their document yourself.</b> Does the name match, and was it issued by {theCountry(r.country)}?</p>
+              <div className="acts"><Btn kind="pri" first="kyc" onClick={() => open(r, true)}>It matches. Verify</Btn><Btn onClick={() => open(r, false)}>Send back with a note</Btn></div>
+            </article>
+          )) : <Empty icon="checkc" title="Nobody to check">When someone asks to be verified they appear here.</Empty>}
+          {ask?.approve && (
+            <Dialog title={`Verify ${ask.r.name}?`} onClose={() => setAsk(null)} busy={decide.busy} footer={<><Btn onClick={() => setAsk(null)} disabled={decide.busy}>Cancel</Btn><Btn kind="pri" busy={decide.busy} onClick={() => decide.run()}>Verify</Btn></>}>
+              <Checks items={[['ok', 'Their monthly limit goes away'], ['ok', 'Their legal name is locked'], ['warn', `${theCountry(ask.r.country)} is recorded on Stellar as their country, and only its approved authorities can then file warrants about them`]]} />
+              <ErrorNote error={decide.error} />
+            </Dialog>
+          )}
+          {ask && !ask.approve && (
+            <Dialog title="Send back with a note" onClose={() => setAsk(null)} busy={decide.busy} footer={<><Btn onClick={() => setAsk(null)} disabled={decide.busy}>Cancel</Btn><Btn kind="pri" submit="kyc-back" busy={decide.busy} disabled={!note.trim()}>Send back</Btn></>}>
+              <form id="kyc-back" onSubmit={onSubmit(() => note.trim() && decide.run())}>
+                <AreaField label="What should they do?" max={500} value={note} onChange={setNote} help={`${ask.r.name} will read this exactly as written.`} placeholder="Reply to our email to arrange a short video call." />
+              </form>
+              <ErrorNote error={decide.error} />
+            </Dialog>
+          )}
+        </>
+      )}
+    </Await>
+  );
+}
+
 export default function Organizations() {
   const ctx = useOrgContext();
   const qc = useQueryClient();
@@ -152,9 +202,11 @@ export default function Organizations() {
   const requesters = useRequesters().data?.requesters;
   const proposals = useProposals().data?.proposals;
   const council = useCouncil().data;
-  const kyb = useBusinessReviews().data?.pending.length ?? 0;
+  const reviews = useBusinessReviews().data;
+  const kyb = reviews?.pending.length ?? 0;
+  const desk = reviews?.personMethod === 'desk' || Boolean(reviews?.people.length);
   const [params, setParams] = useSearchParams();
-  const [tab, setTab] = useTab(['all', 'kyb'] as const, 'all');
+  const [tab, setTab] = useTab(['all', 'kyb', 'people'] as const, 'all');
   const [kind, setKind] = useState<'all' | Kind>('all');
   const [q, setQ] = useState('');
   const [inviting, setInviting] = useState<OpOrg | null>(null);
@@ -214,8 +266,8 @@ export default function Organizations() {
           if (!all.length) return <Empty icon="org" title="No organizations yet" action={<Btn kind="pri" onClick={() => setAdding(true)}>Add a custodian</Btn>}>Start with the three custodians. Nothing else works until their seats are filled.</Empty>;
           return (
             <>
-              <Tabs value={tab} onChange={setTab} tabs={[['all', 'All', all.length], ['kyb', 'Businesses to check', kyb]]} />
-              {tab === 'kyb' ? <BusinessChecks /> : (
+              <Tabs value={tab} onChange={setTab} tabs={[['all', 'All', all.length], ['kyb', 'Businesses to check', kyb], ...(desk ? [['people', 'People to check', reviews?.people.length ?? 0] as ['people', string, number]] : [])]} />
+              {tab === 'kyb' ? <BusinessChecks /> : tab === 'people' && desk ? <PeopleChecks /> : (
                 <>
                   <div className="filters">
                     <TextField label="Search" placeholder="Name" mode="search" value={q} onChange={setQ} />
@@ -248,7 +300,7 @@ export default function Organizations() {
       {inviting && <Invite org={inviting} onClose={() => setInviting(null)} />}
       {proposing && (
         <Dialog side title={`Propose ${proposing.legal_name}`} onClose={() => setProposing(null)} busy={propose.busy} footer={<><Btn onClick={() => setProposing(null)} disabled={propose.busy}>Cancel</Btn><Btn kind="pri" busy={propose.busy} disabled={!papers?.length} onClick={() => propose.run()}>Open the proposal</Btn></>}>
-          <p>Custodians vote on whether this {KIND_LABEL[proposing.authority_kind as keyof typeof KIND_LABEL]?.toLowerCase() ?? 'authority'} can file warrants about accounts verified in {theCountry(proposing.country)}.</p>
+          <p>Custodians vote on whether this {KIND_LABEL[proposing.authority_kind as keyof typeof KIND_LABEL]?.toLowerCase() ?? 'authority'} can file warrants about accounts verified in {theCountry(proposing.country)}, and about accounts that are not verified.</p>
           <h3>1. Check its papers</h3>
           <p>Do they show that this is a real {KIND_LABEL[proposing.authority_kind as keyof typeof KIND_LABEL]?.toLowerCase() ?? 'authority'} in {theCountry(proposing.country)}, and who may file for it? Add any you were sent another way.</p>
           <Papers kind="authority" orgId={proposing.id} canAdd addLabel="Add a paper" empty={<Note tone="warn" title="There are no papers yet">Custodians need at least one to vote. The authority can add them under Organization, or you can add them here.</Note>} />

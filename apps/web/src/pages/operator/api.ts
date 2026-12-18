@@ -49,4 +49,14 @@ export const useOpOrgs = () => useQuery({ queryKey: ['op-orgs'], queryFn: () => 
 export const useOpStatus = () => useQuery({ queryKey: ['op-status'], queryFn: () => api<OpStatus>('/operator/status'), refetchInterval: 30_000 });
 export const useOpAudit = () =>
   useQuery({ queryKey: ['op-audit'], queryFn: () => api<{ entries: { id: number; action: string; target: string | null; detail: unknown; at: string; actor_email: string | null }[] }>('/operator/audit') });
-export const useBusinessReviews = () => useQuery({ queryKey: ['op-kyb'], queryFn: () => api<{ pending: BusinessReview[] }>('/operator/kyb'), refetchInterval: 30_000 });
+export interface PersonReview {
+  user_id: string;
+  name: string;
+  email: string;
+  country: string;
+  submitted_at: string;
+  joined_at: string;
+}
+
+export const useBusinessReviews = () =>
+  useQuery({ queryKey: ['op-kyb'], queryFn: () => api<{ pending: BusinessReview[]; people: PersonReview[]; personMethod: 'self' | 'desk' }>('/operator/kyb'), refetchInterval: 30_000 });

@@ -375,6 +375,15 @@ export async function buildServer(s: Services) {
     return kyc.status({ userId });
   });
 
+  /** On a server without Self: a person asks the compliance desk to verify them. */
+  app.post('/kyc/desk', async (req) => {
+    const userId = await requireUser(req);
+    const { country } = z.object({ country: z.string().regex(/^[A-Z]{2}$/) }).parse(req.body);
+    await kyc.requestDesk(userId, country);
+    await audit(userId, 'identity.requested', userId, { country });
+    return kyc.status({ userId });
+  });
+
   /** A business's owner or admin submits its registration for the compliance desk. */
   app.post('/orgs/:id/kyb', async (req) => {
     const userId = await requireUser(req);
@@ -674,7 +683,7 @@ export async function buildServer(s: Services) {
   app.get('/public/warrants/:id', async (req) => {
     const { id } = z.object({ id: z.coerce.number().int().positive() }).parse(req.params);
     try {
-      return { warrant: await read(cfg.chain, cfg.chain.contracts.registry, 'warrant', { id }) };
+      return { warrant: jsonSafe(await read(cfg.chain, cfg.chain.contracts.registry, 'warrant', { id })) };
     } catch (e) {
       if (e instanceof ChainError && e.code === 320) throw new HttpError(404, 'no such warrant');
       throw e;
@@ -1014,7 +1023,19 @@ export async function buildServer(s: Services) {
   app.get('/operator/kyb', async (req) => {
     const userId = await requireUser(req);
     await requireOperator(userId);
-    return { pending: await kyc.pendingBusinesses() };
+    return { pending: await kyc.pendingBusinesses(), people: await kyc.pendingPeople(), personMethod: kyc.personMethod };
+  });
+
+  app.post('/operator/people/:userId', async (req) => {
+    const userId = await requireUser(req);
+    await requireOperator(userId);
+    const { userId: person } = z.object({ userId: z.string().uuid() }).parse(req.params);
+    const body = z.object({ approve: z.boolean(), note: z.string().trim().max(500).optional() }).parse(req.body);
+    const tx = await kyc.reviewPerson(person, userId, body.approve, body.note);
+    await notifier.identityResult(person);
+    const who = (await db.query('select email from users where id = $1', [person])).rows[0]?.email;
+    await audit(userId, body.approve ? 'identity.approved' : 'identity.returned', person, { email: who, note: body.note, tx });
+    return { ok: true, tx: tx ?? null };
   });
 
   app.post('/operator/kyb/:orgId', async (req) => {

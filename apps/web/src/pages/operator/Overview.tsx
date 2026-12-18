@@ -77,13 +77,14 @@ function Today({ base }: { base: string }) {
   if (council.isPending || proposals.isPending || kyb.isPending || warrants.isPending) return <Loading lines={6} />;
   const c = council.data;
   const businesses = kyb.data?.pending ?? [];
+  const people = kyb.data?.people ?? [];
   const all = proposals.data?.proposals ?? [];
   const ready = all.filter((p) => proposalStage(p).stage === 'ready');
   const voting = all.filter((p) => p.status === 'open');
   const pending = warrants.data?.warrants.filter((w) => w.status === 'pending') ?? [];
   const seated = c?.seats.filter((s) => s.custodian).length ?? 0;
   const failed = [council, proposals, kyb, warrants].filter((q) => q.isError);
-  const mine = businesses.length + ready.length;
+  const mine = businesses.length + people.length + ready.length;
   return (
     <>
       {failed.length > 0 && <Note tone="warn" title="Some of this could not be loaded" action={<Btn sm onClick={() => failed.forEach((q) => void q.refetch())}>Try again</Btn>}>The lists below may be missing work.</Note>}
@@ -101,6 +102,7 @@ function Today({ base }: { base: string }) {
         {mine ? (
           <Rows>
             {businesses.map((b) => <Row key={b.org_id} icon="org" tone="warn" title={`Check ${b.legal_name}`} to={`${base}/organizations?tab=kyb`} right={<Tag tone="warn">To check</Tag>}>Business details sent {ago(b.submitted_at)}{b.submitted_by_name && ` by ${b.submitted_by_name}`}</Row>)}
+            {people.map((r) => <Row key={r.user_id} icon="id" tone="warn" title={`Check ${r.name}`} to={`${base}/organizations?tab=people`} right={<Tag tone="warn">To check</Tag>}>Asked to be verified {ago(r.submitted_at)}</Row>)}
             {ready.map((p) => <Row key={p.id} icon="edit" tone="ok" title={`Apply proposal #${p.id}`} to={`${base}/council?tab=proposals`} right={<Tag tone="ok">Ready</Tag>}>{proposalTitle(p.action, names)}. Custodians approved and the waiting period is over</Row>)}
           </Rows>
         ) : <Empty icon="checkc" title="Nothing is waiting for you">New business checks and passed proposals will appear here.</Empty>}

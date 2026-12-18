@@ -221,3 +221,39 @@ describe('businesses, through the compliance desk', () => {
     expect(await kyc.pendingBusinesses()).toEqual([]);
   });
 });
+
+describe('people, through the compliance desk when Self is not set up', () => {
+  it('takes requests only without Self, and records an approval on-chain like Self does', async () => {
+    const ada = await person('ada.desk@example.org');
+    const desk = await person('checker@operator.example');
+    const writes: { args: Record<string, unknown>; result: unknown }[] = [];
+    const noSelf = { ...cfg, self: undefined };
+    const kyc = new Kyc(db, noSelf, {
+      writePolicy: async (method, args) => {
+        writes.push({ args, result: await read(cfg.chain, cfg.chain.contracts.policy, method, args) });
+        return 'tx-desk';
+      },
+    });
+    expect(kyc.personMethod).toBe('desk');
+    expect(await kyc.status({ userId: ada.user })).toMatchObject({ status: 'not_started', method: 'desk' });
+    // A server with Self never takes desk requests.
+    await expect(new Kyc(db, cfg, { self: selfApi().client }).requestDesk(ada.user, 'NG')).rejects.toMatchObject({ status: 409 });
+
+    await kyc.requestDesk(ada.user, 'NG');
+    await expect(kyc.requestDesk(ada.user, 'NG')).rejects.toThrow(/already verified or waiting/);
+    expect(await kyc.pendingPeople()).toEqual([expect.objectContaining({ user_id: ada.user, email: 'ada.desk@example.org', country: 'NG' })]);
+
+    await expect(kyc.reviewPerson(ada.user, ada.user, true)).rejects.toMatchObject({ status: 403 });
+    await expect(kyc.reviewPerson(ada.user, desk.user, false)).rejects.toThrow(/must do/);
+    await kyc.reviewPerson(ada.user, desk.user, false, 'Reply to our email to book a video call.');
+    expect(await kyc.status({ userId: ada.user })).toMatchObject({ status: 'retry', reason: expect.stringMatching(/video call/), by: 'desk' });
+    expect(writes).toHaveLength(0);
+
+    await kyc.requestDesk(ada.user, 'GH');
+    expect(await kyc.reviewPerson(ada.user, desk.user, true)).toBe('tx-desk');
+    expect(await kyc.status({ userId: ada.user })).toMatchObject({ status: 'approved', tier: 'full', country: 'GH', account: ada.account, by: 'desk' });
+    expect(writes[0].args).toMatchObject({ account: ada.account, kind: 0, tier: 1, country: 'GH' });
+    expect(await kyc.pendingPeople()).toEqual([]);
+    await expect(kyc.reviewPerson(ada.user, desk.user, true)).rejects.toMatchObject({ status: 404 });
+  }, 120_000);
+});

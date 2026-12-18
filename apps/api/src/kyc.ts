@@ -15,6 +15,7 @@
  *
  * Approval writes `set_verified(account, kind, tier, country)`.
  */
+import { randomUUID } from 'node:crypto';
 import { invoke } from '@warrant-desk/chain';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
@@ -192,6 +193,62 @@ export class Kyc {
     return open.length;
   }
 
+  // ------------------------------------------------------------ people, by the compliance desk
+
+  /**
+   * How people verify on this server: with Self when it is configured, and
+   * otherwise by the operator's compliance desk, which checks the person by
+   * its own means. A server that uses Self never takes desk requests, so the
+   * one-document-one-account rule cannot be side-stepped there.
+   */
+  get personMethod(): 'self' | 'desk' {
+    return this.self ? 'self' : 'desk';
+  }
+
+  /** A person asks the compliance desk to verify them, naming their document's country. */
+  async requestDesk(userId: string, country: string): Promise<void> {
+    if (this.self) throw new KycError(409, 'this server verifies people with Self: start the check instead');
+    const r = await this.db.query(
+      `insert into verifications (user_id, external_user_id, provider, status, country)
+       values ($1, $2, 'desk', 'pending', $3)
+       on conflict (external_user_id) do update
+         set status = 'pending', provider = 'desk', country = excluded.country, reason = null, updated_at = now()
+         where verifications.status in ('not_started', 'retry')
+       returning id`,
+      [userId, `user-${userId}`, country],
+    );
+    if (!r.rowCount) throw new KycError(409, 'you are already verified or waiting for the compliance desk');
+  }
+
+  /** People waiting for the compliance desk, oldest first. */
+  async pendingPeople() {
+    return (
+      await this.db.query(
+        `select v.user_id, u.name, u.email, v.country, v.updated_at as submitted_at, u.created_at as joined_at
+         from verifications v join users u on u.id = v.user_id
+         where v.user_id is not null and v.provider = 'desk' and v.status = 'pending'
+         order by v.updated_at`,
+      )
+    ).rows;
+  }
+
+  /** The desk's decision about a person. Sending back needs a note they can act on. */
+  async reviewPerson(userId: string, reviewerId: string, approve: boolean, note?: string): Promise<string | undefined> {
+    const v = (
+      await this.db.query(`select id from verifications where user_id = $1 and provider = 'desk' and status = 'pending'`, [userId])
+    ).rows[0];
+    if (!v) throw new KycError(404, 'this person is not waiting for the compliance desk');
+    if (reviewerId === userId) throw new KycError(403, 'someone else at the compliance desk must check you');
+    const review = JSON.stringify({ desk: true, attempt: randomUUID(), approve });
+    if (!approve) {
+      if (!note?.trim()) throw new KycError(400, 'say what the person must do');
+      await this.set(v.id, { status: 'retry', reason: note.trim(), review, reviewed_by: reviewerId, reviewed_at: new Date() });
+      return undefined;
+    }
+    await this.set(v.id, { status: 'approved', tier: 'full', reason: null, review, reviewed_by: reviewerId, reviewed_at: new Date() });
+    return this.syncOnChain(v.id);
+  }
+
   // ------------------------------------------------------------ businesses (compliance desk)
 
   /** An owner or admin, verified themselves, submits the business for review. */
@@ -250,11 +307,14 @@ export class Kyc {
 
   async status(subject: Subject) {
     const r = await this.db.query(
-      `select status, tier, country, reason, account, onchain_tx, onchain_at, business, reviewed_at
+      `select status, tier, country, reason, account, onchain_tx, onchain_at, business, reviewed_at, provider
        from verifications where external_user_id = $1`,
       ['orgId' in subject ? `org-${subject.orgId}` : `user-${subject.userId}`],
     );
-    return r.rows[0] ?? { status: 'not_started' };
+    const row = r.rows[0] ?? { status: 'not_started' };
+    if ('orgId' in subject) return row;
+    // How a person verifies here, and how this record was made.
+    return { ...row, method: this.personMethod, by: row.provider === 'desk' ? 'desk' : row.provider ? 'self' : undefined, provider: undefined };
   }
 
   /** The live Stellar account a verification is recorded against. */

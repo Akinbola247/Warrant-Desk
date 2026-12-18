@@ -99,6 +99,10 @@ export interface Verification {
   onchain_at?: string;
   /** For a business: the registration under review or approved. */
   business?: BusinessDetails | null;
+  /** For a person: how this server verifies people. Self, or its compliance desk when Self is not set up. */
+  method?: 'self' | 'desk';
+  /** For a person: who made this record. */
+  by?: 'self' | 'desk';
 }
 
 export interface Me {

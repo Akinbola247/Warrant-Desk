@@ -26,6 +26,9 @@ function did(e: Entry, orgs: Map<string, string>): string {
     case 'business.submitted': return `sent the business details of ${org}`;
     case 'business.approved': return `verified ${org}`;
     case 'business.returned': return `sent back the business details of ${org}${s(d.note) && `. Note: “${s(d.note)}”`}`;
+    case 'identity.requested': return `asked the compliance desk to verify them${s(d.country) && `, with a document from ${s(d.country)}`}`;
+    case 'identity.approved': return `verified the identity of ${s(d.email) || 'a person'}`;
+    case 'identity.returned': return `sent back the identity request of ${s(d.email) || 'a person'}${s(d.note) && `. Note: “${s(d.note)}”`}`;
     case 'account.provisioned': return `created the account of ${org}`;
     case 'account.access_granted': return `gave someone signing access at ${org}`;
     case 'account.access_removed': return `removed someone’s signing access at ${org}`;
