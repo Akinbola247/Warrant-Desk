@@ -9,6 +9,8 @@ Warrant Desk is a compliance operator for confidential USDC on Stellar. People a
 
 It is built on the OpenZeppelin confidential token (`stellar-confidential` v0.8.0) and OpenZeppelin smart accounts (`stellar-accounts` v0.8.0). It runs on Stellar testnet today.
 
+**Watch it:** [a 3½-minute walkthrough](docs/warrant-desk-walkthrough.mp4) of the whole flow on one machine: the operator, the council forming, an authority accredited, a holder paying privately, a warrant approved and opened, and an account blocked. It was recorded automatically in a browser against Stellar testnet, using `scripts/local.sh demo`. It has captions and no narration; waits for the network are cut and long steps are sped up.
+
 **Try it:** the live site is [warrant-desk.fly.dev](https://warrant-desk.fly.dev), with three custodian nodes running. To play every role yourself (operator, custodians, an authority and account holders), run the whole system on your own machine with one script: see [Run it yourself](#run-it-yourself).
 
 ## Proof on Stellar
@@ -178,6 +180,18 @@ scripts/local.sh start
 Open **http://localhost:5179** (or your `WEB_PORT`). Use `localhost`, not `127.0.0.1`: passkeys are tied to the name. Every email the system sends, including sign-up codes and invitations, appears at **http://localhost:8025**. Any email address works, so you can make one up for each person you play.
 
 `scripts/local.sh status` checks that everything is ready and changes nothing. `scripts/local.sh stop` stops the API, the nodes and the web app. `scripts/local.sh down` also stops the containers.
+
+#### The shortcut: one person plays every role
+
+After `start`, one command sets up everything that does not need a passkey:
+
+```sh
+scripts/local.sh demo --email you@example.org
+```
+
+It creates the operator and prints your invitation link, then waits while you open it and create a passkey. Next it creates three custodians, Alder Custody Ltd, Birch Trustees Ltd and Cedar Keys Ltd, gives their accounts to you and seats them on-chain. It also adds Example Revenue Office, a tax authority, owned by you. With all three seats filled, your nodes generate the auditor key and the council becomes active within a minute or two. The command finishes by listing what is left, the steps that need your passkey: accredit the authority (its account, a paper, the proposal, two approvals, Apply), and sign up a holder in a private window. Then carry on from [step 7](#7-a-warrant-end-to-end). Running it again skips whatever is already done.
+
+Steps 3 to 5 below are the long way, with a different person for each role, as it works on a real deployment.
 
 #### 3. Become the operator
 
@@ -618,6 +632,7 @@ scripts/              local.sh (run everything), deploy-testnet.sh, council-loca
 deployments/          testnet.json and production.json: addresses, roles, start ledger, nodes
 compose.yaml          Postgres and the mail catcher, for scripts/local.sh
 tools/bin/            pinned nargo and bb (git-ignored, project-local)
+docs/                 the walkthrough video
 ```
 
 ---

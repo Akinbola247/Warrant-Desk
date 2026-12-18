@@ -8,6 +8,11 @@
 #   scripts/local.sh operator --email <you@example.org> [--name "Operator Ltd"] [--country GB]
 #                              create the operator and print its first
 #                              administrator's invitation link
+#   scripts/local.sh demo --email <you@example.org> [--country GB]
+#                              after start: one person plays every role. Creates
+#                              the operator (waits while you join), seats three
+#                              custodians and adds an authority, all yours, then
+#                              lists the steps that need your passkey
 #   scripts/local.sh status    check that everything is ready (changes nothing)
 #   scripts/local.sh stop      stop what start started
 #   scripts/local.sh down      stop, and stop the database and mail containers too
@@ -75,9 +80,20 @@ contracts() {
   if [ -n "$mine" ] && [ "$mine" = "$theirs" ] && [ -z "${FRESH:-}" ]; then
     echo "Using your contracts in deployments/testnet.json"
   else
+    local before s
+    before=$(node -p "require('./deployments/testnet.json').contracts.registry")
     echo "Deploying your own contracts to testnet. This takes a few minutes (log: .local/deploy.log)"
     FRESH=1 scripts/deploy-testnet.sh > "$RUN/deploy.log" 2>&1 || { tail -30 "$RUN/deploy.log"; die "Deploying the contracts failed. The full log is .local/deploy.log"; }
     echo "Deployed. Addresses are in deployments/testnet.json"
+    # A node's state (its key share and index) belongs to the contracts it was
+    # made for; the new council starts from empty nodes. Kept, not deleted.
+    for s in 1 2 3; do
+      if [ -n "$(ls -A ".council/node-$s" 2>/dev/null)" ]; then
+        mkdir -p ".council/before-$before"
+        mv ".council/node-$s" ".council/before-$before/node-$s"
+        echo "Node $s's state for the earlier contracts moved to .council/before-$before/node-$s"
+      fi
+    done
   fi
 }
 
@@ -200,6 +216,82 @@ operator() {
   (cd apps/api && npx tsx src/bootstrap.ts --email "$email" --name "$name" --country "$country")
 }
 
+# Prints the first column of the first row of a query, or nothing.
+db_value() { # sql [param...]
+  (cd apps/api && node -e '
+const { Client } = require("pg");
+const c = new Client({ connectionString: process.env.DATABASE_URL });
+c.connect()
+  .then(() => c.query(process.argv[1], process.argv.slice(2)))
+  .then((r) => { console.log(r.rows.length ? String(Object.values(r.rows[0])[0]) : ""); return c.end(); })
+  .catch((e) => { console.error(e.message); process.exit(1); });
+' "$@")
+}
+
+# One person plays every role, so the whole flow can be tried with one passkey
+# and one browser. Everything here is what the operator could do by hand in the
+# app; the steps that need a passkey (accounts, papers, votes, signing up a holder)
+# are left to you and listed at the end. Running it again skips what is done.
+demo() {
+  local email="" country="GB"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --email) email=$2; shift 2 ;;
+      --country) country=$2; shift 2 ;;
+      *) die "unknown option $1" ;;
+    esac
+  done
+  [ -n "$email" ] || die "usage: scripts/local.sh demo --email <you@example.org> [--country GB]"
+  [[ "$country" =~ ^[A-Z]{2}$ ]] || die "--country takes a two-letter country code, such as GB"
+  curl -fs -o /dev/null http://localhost:8080/health || die "Start everything first: scripts/local.sh start"
+  local staff="select count(*) from users u join memberships m on m.user_id = u.id join organizations o on o.id = m.org_id where lower(u.email) = lower(\$1) and o.kind = 'operator'"
+
+  say "1 of 3: the operator"
+  if [ "$(db_value "$staff" "$email")" != 0 ]; then
+    echo "$email is already on the operator's staff"
+  else
+    [ -z "$(db_value 'select id from users where lower(email) = lower($1)' "$email")" ] \
+      || die "$email has signed up, but is not on the operator's staff. Use the operator administrator's email."
+    operator --email "$email"
+    echo
+    echo "Open the link above (use localhost), enter your name and create a passkey."
+    echo "Waiting for you to join, for up to 15 minutes..."
+    local i
+    for i in $(seq 1 300); do
+      [ "$(db_value "$staff" "$email")" != 0 ] && break
+      sleep 3
+    done
+    [ "$(db_value "$staff" "$email")" != 0 ] || die "Nobody joined. Run the same command again for a new link."
+    echo "Joined."
+  fi
+
+  say "2 of 3: three custodians, seated on-chain"
+  scripts/council-local.sh seat --owner "$email" --country "$country" \
+    --names "Alder Custody Ltd|Birch Trustees Ltd|Cedar Keys Ltd" --independence "o,i,i"
+
+  say "3 of 3: an authority"
+  api_env
+  (cd apps/api && npx tsx src/authorities.ts --owner "$email" --authority "Example Revenue Office;$country;tax_authority")
+
+  say "The rest needs your passkey. Sign in at $PUBLIC_ORIGIN as $email"
+  cat <<EOF
+Switch between your organizations with the menu at the top left.
+
+ 1. Wait for the council. The three seats are already filled, so the nodes
+    generate the auditor key together; within a minute or two the council is
+    active (scripts/local.sh status shows each node's key share).
+ 2. Accredit the authority. Open Example Revenue Office, create its account and
+    add a paper showing its powers (any PDF). Then, as the operator,
+    Organizations -> Propose to custodians. As Alder and as Birch, approve it on
+    the Council page. As the operator, Council and rules -> Apply.
+ 3. Add a holder. In a private window or another browser profile, sign up at
+    $PUBLIC_ORIGIN/signup with any other email (the code is at $MAIL_UI).
+    On Home, turn on private payments: 10 test USDC are added.
+ 4. File a warrant on that holder as Example Revenue Office, and carry on from
+    step 7 of "Run it yourself" in the README.
+EOF
+}
+
 status() {
   WEB=$PUBLIC_ORIGIN node scripts/preflight.mjs || true
   if port_open 8025; then echo " ok   Mail catcher: $MAIL_UI"; fi
@@ -213,5 +305,6 @@ case "$cmd" in
   down) stop; compose down ;;
   operator) operator "$@" ;;
   status) status ;;
-  *) sed -n '2,16p' "$0"; exit 1 ;;
+  demo) demo "$@" ;;
+  *) sed -n '2,22p' "$0"; exit 1 ;;
 esac

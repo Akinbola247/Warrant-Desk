@@ -2,8 +2,8 @@
  * Forms the custodian council from the operator's side, for custodians who
  * have handed over their node addresses: creates each custodian organization
  * (owned by `--owner`, an existing user), deploys its account, registers its
- * node and seats it on-chain. Each custodian then accepts its seat with its
- * own passkey in the web app, and the three nodes generate the auditor key.
+ * node and seats it on-chain. The seats are live at once, and the three nodes
+ * then generate the auditor key.
  *
  *   pnpm --filter api council --owner you@example.org --country GB \
  *     --custodian "1;Custodian One Ltd;independent;G…;https://node-1.example.org" \
@@ -78,6 +78,6 @@ for (const c of specs) {
   }
 }
 
-console.log(`\nNext: sign in as ${values.owner}, open each custodian organization's Council page and accept the seat.`);
-console.log('Once all three seats are accepted and the nodes are running, they generate the auditor key and the network activates.');
+console.log('\nSeats filled while the council is forming are live at once. With all three filled and the nodes running,');
+console.log('the nodes generate the auditor key and the council becomes active.');
 await db.end();
