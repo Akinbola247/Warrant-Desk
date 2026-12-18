@@ -53,6 +53,8 @@ export class Notifier {
     private readonly registryId: string,
     private readonly tokenId: string,
     private readonly appOrigin: string,
+    /** The policy contract, whose deny list blocks accounts. */
+    private readonly policyId?: string,
   ) {}
 
   /** Archive listener. */
@@ -164,8 +166,39 @@ export class Notifier {
     }
   }
 
+  /** An authority asked Warrant Desk to block the account named in its warrant. */
+  async blockRequested(r: { id: string; authority: string; account: string; reason: string; warrant: { id: number; reference: string } }): Promise<void> {
+    const op = (await this.db.query(`select id from organizations where kind = 'operator' limit 1`)).rows[0];
+    await this.deliver({
+      people: await this.kindAdmins('operator'),
+      kind: 'block_requested',
+      title: `${r.authority} asks you to block an account`,
+      body: `${r.authority} asks Warrant Desk to block ${r.account}, the account named in its warrant #${r.warrant.id} (reference ${r.warrant.reference}).\n\n`
+        + `Reason they propose for the public record: ${r.reason}\n\n`
+        + `Only you can block it. Read the request, then block the account or decline with an answer: ${this.appOrigin}${op ? `/operator/${op.id}/enforcement?tab=requests` : '/home'}`,
+      dedupe: `block-request:${r.id}`,
+    });
+  }
+
+  /** The operator decided an authority's request to block an account. */
+  async blockDecided(people: Person[], r: { id: string; authorityOrgId: string; warrantId: number; account: string; outcome: string | null; answer: string | null }): Promise<void> {
+    if (r.outcome !== 'blocked' && r.outcome !== 'declined') return;
+    const link = `${this.appOrigin}/org/${r.authorityOrgId}/warrants/${r.warrantId}`;
+    await this.deliver({
+      people,
+      kind: 'block_decided',
+      title: r.outcome === 'blocked' ? `The account in warrant #${r.warrantId} is blocked` : `Warrant Desk did not block the account in warrant #${r.warrantId}`,
+      body: (r.outcome === 'blocked'
+        ? `As you asked, ${r.account} is blocked. It cannot send, receive, move money in or withdraw. The block and its reason are on the public record.`
+        : `Warrant Desk declined your request to block ${r.account}.\n\nTheir answer: ${r.answer ?? ''}`)
+        + `\n\nOpen the warrant: ${link}`,
+      dedupe: `block-decided:${r.id}`,
+    });
+  }
+
   private async noticesFor(e: ChainEvent): Promise<Notice[]> {
     if (e.contractId === this.tokenId) return this.paymentNotices(e);
+    if (this.policyId && e.contractId === this.policyId) return this.policyNotices(e);
     if (e.contractId === this.registryId) return this.registryNotices(e);
     return [];
   }
@@ -221,6 +254,25 @@ export class Notifier {
       return out;
     }
     return [];
+  }
+
+  private async policyNotices(e: ChainEvent): Promise<Notice[]> {
+    if (e.name !== 'account_denied' && e.name !== 'account_undenied') return [];
+    const data = e.data as { account?: string; reason?: string };
+    const account = String(e.topics[0] ?? data.account ?? '');
+    if (!ADDRESS.test(account)) return [];
+    const reason = String(data.reason ?? '');
+    const blocked = e.name === 'account_denied';
+    return [{
+      people: await this.accountPeople(account),
+      kind: blocked ? 'account_blocked' : 'account_unblocked',
+      title: blocked ? 'Your Warrant Desk account is blocked' : 'Your Warrant Desk account can be used again',
+      body: (blocked
+        ? 'Warrant Desk blocked your account. Until it is unblocked you cannot send, receive, move money in or withdraw. Your balance stays where it is.'
+        : 'Warrant Desk lifted the block on your account. You can send, receive, move money in and withdraw again.')
+        + `\n\nThe reason on the public record: ${reason}\n\nDetails: ${this.appOrigin}/home`,
+      eventId: e.id,
+    }];
   }
 
   private async registryNotices(e: ChainEvent): Promise<Notice[]> {

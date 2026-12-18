@@ -14,6 +14,7 @@ import { SelfApiError, WebhookSignatureError } from './self.js';
 import { Accounts } from './accounts.js';
 import { jsonSafe } from './archive.js';
 import type { DepositIntake } from './depositIntake.js';
+import { BlockError, BlockRequests } from './blocks.js';
 import { DOCUMENT_KINDS, DocumentError, Documents, MAX_FILE } from './documents.js';
 import { Faucet, FaucetError } from './faucet.js';
 import { type Mailer, NotConfigured } from './mailer.js';
@@ -51,7 +52,7 @@ export interface Services {
 export async function buildServer(s: Services) {
   const { db, cfg, mailer } = s;
   const auth = new Auth(db, cfg, mailer);
-  const notifier = s.notifier ?? new Notifier(db, mailer, cfg.chain.contracts.registry, cfg.chain.contracts.token, cfg.origin);
+  const notifier = s.notifier ?? new Notifier(db, mailer, cfg.chain.contracts.registry, cfg.chain.contracts.token, cfg.origin, cfg.chain.contracts.policy);
   const kyc = s.kyc ?? new Kyc(db, cfg);
   const relayer = s.relayer ?? new Relayer(db, cfg.chain, cfg.keys.relayers, warrantDeskPolicy(db, cfg.chain));
   const app = Fastify({
@@ -64,6 +65,7 @@ export async function buildServer(s: Services) {
   const accounts = new Accounts(db, cfg, relayer, kyc, app.log, s.intake);
   const view = new RegistryView(db, cfg.chain.contracts.registry, cfg.chain.contracts.policy);
   const documents = new Documents(db, view, cfg.documentsMaxBytes);
+  const blocks = new BlockRequests(db, view);
   const opChain = new OperatorChain(db, cfg);
   const faucet = s.faucet ?? new Faucet(db, cfg);
 
@@ -82,7 +84,7 @@ export async function buildServer(s: Services) {
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof ZodError) return reply.status(400).send({ error: 'something in this form is missing or not valid', issues: err.issues });
-    if (err instanceof OperatorError || err instanceof KycError || err instanceof DocumentError) return reply.status(err.status).send({ error: err.message });
+    if (err instanceof OperatorError || err instanceof KycError || err instanceof DocumentError || err instanceof BlockError) return reply.status(err.status).send({ error: err.message });
     if (err instanceof SelfApiError) {
       req.log.error(err);
       return reply.status(502).send({ error: 'Self did not accept the request; try again in a few minutes' });
@@ -635,6 +637,73 @@ export async function buildServer(s: Services) {
     return documents.orderRequests(userId, id);
   });
 
+  // ------------------------------------------------------------ requests to block an account
+
+  const warrantParam = z.object({ id: z.coerce.number().int().positive() });
+  const requestParam = z.object({ id: z.string().uuid() });
+
+  /** Someone acting for the authority asks Warrant Desk to block the account its warrant names. */
+  app.post('/warrants/:id/block-request', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req) => {
+    const userId = await requireUser(req);
+    const { id } = warrantParam.parse(req.params);
+    const body = z.object({ reason: z.string().trim().min(3).max(160), note: z.string().trim().max(2000).optional() }).parse(req.body);
+    const r = await blocks.ask(userId, id, body.reason, body.note);
+    await audit(userId, 'block.requested', r.account, { requestId: r.id, warrant: id, authorityOrgId: r.authorityOrgId, reason: r.reason });
+    await notifier.blockRequested(r);
+    return { id: r.id };
+  });
+
+  app.get('/warrants/:id/block-requests', async (req) => {
+    const userId = await requireUser(req);
+    const { id } = warrantParam.parse(req.params);
+    return { requests: await blocks.forWarrant(userId, id) };
+  });
+
+  app.post('/block-requests/:id/withdraw', async (req) => {
+    const userId = await requireUser(req);
+    const { id } = requestParam.parse(req.params);
+    await blocks.withdraw(userId, id);
+    await audit(userId, 'block.withdrawn', id);
+    return { withdrawn: true };
+  });
+
+  app.get('/operator/block-requests', async (req) => {
+    const userId = await requireUser(req);
+    await requireOperator(userId);
+    return { requests: await blocks.all() };
+  });
+
+  /** The operator blocks the account an authority asked about, or declines with an answer the authority sees. */
+  app.post('/operator/block-requests/:id', async (req) => {
+    const userId = await requireUser(req);
+    await requireOperator(userId);
+    const { id } = requestParam.parse(req.params);
+    const body = z
+      .discriminatedUnion('decision', [
+        z.object({ decision: z.literal('block'), reason: z.string().trim().min(3).max(200) }),
+        z.object({ decision: z.literal('decline'), answer: z.string().trim().min(3).max(1000) }),
+      ])
+      .parse(req.body);
+    const request = await blocks.get(id);
+    if (request.decidedAt) throw new HttpError(409, 'this request has already been decided or withdrawn');
+    if (body.decision === 'decline') {
+      const d = await blocks.decide(id, userId, { outcome: 'declined', answer: body.answer });
+      await audit(userId, 'block.declined', request.account, { requestId: id, warrant: request.warrantId, answer: body.answer });
+      await notifier.blockDecided(await blocks.authorityPeople(d), d);
+      return { outcome: 'declined' as const };
+    }
+    const listed = (await view.denyList()).find((x) => x.account === request.account);
+    let tx = listed?.tx;
+    if (!listed) {
+      tx = (await opChain.deny(request.account, body.reason)).tx;
+      await recorded(tx);
+      await audit(userId, 'account.denied', request.account, { reason: body.reason, tx, requestId: id });
+    }
+    // Every open request about this account is answered by the one block.
+    for (const d of await blocks.settle(request.account, userId, tx!)) await notifier.blockDecided(await blocks.authorityPeople(d), d);
+    return { outcome: 'blocked' as const, tx: tx!, already: Boolean(listed) };
+  });
+
   app.delete('/documents/:id', async (req) => {
     const userId = await requireUser(req);
     const { id } = documentId.parse(req.params);
@@ -1047,6 +1116,7 @@ export async function buildServer(s: Services) {
     const r = await opChain.deny(body.account, body.reason, body.remove);
     await recorded(r.tx);
     await audit(userId, body.remove ? 'account.undenied' : 'account.denied', body.account, { reason: body.reason, ...r });
+    if (!body.remove) for (const d of await blocks.settle(body.account, userId, r.tx)) await notifier.blockDecided(await blocks.authorityPeople(d), d);
     return r;
   });
 

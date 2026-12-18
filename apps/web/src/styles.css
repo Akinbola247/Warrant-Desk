@@ -1263,3 +1263,11 @@ fieldset > .chk { clear: both; }
 td .acts { margin: 0; }
 .sec > .acts { margin-top: 14px; }
 .tabs + .acts { margin: 0 0 14px; }
+
+/* Operator: requests from authorities to block an account */
+.blockreqs { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.blockreqs li { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; background: var(--bg); }
+.blockreqs .br-h { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.blockreqs .br-h > div { overflow-wrap: anywhere; min-width: 0; }
+.blockreqs p { margin: 8px 0 0; overflow-wrap: anywhere; }
+.blockreqs .acts { margin-top: 12px; }

@@ -4,13 +4,14 @@ import { useQueryClient } from '@tanstack/react-query';
 import { StrKey } from '@stellar/stellar-sdk';
 import { api } from '../../lib/client';
 import { OPEN, type Statement, collect, statementCsv } from '../../lib/disclosure';
-import { dateTime, plural, sha256Hex, unixDate, unixDateTime, usdc, usdcPlain } from '../../lib/format';
-import { type Warrant, useCouncil, useWarrants } from '../../lib/queries';
+import { date, dateTime, plural, sha256Hex, unixDate, unixDateTime, usdc, usdcPlain } from '../../lib/format';
+import { askToBlock, useBlockRequests, withdrawBlockRequest } from '../../lib/blocks';
+import { type Warrant, useCouncil, useDenyList, useWarrants } from '../../lib/queries';
 import { revealSubject, withdrawWarrant } from '../../lib/registry';
 import { useOrgContext } from '../../lib/useOrg';
 import { ACCEPT, type Doc, addDocument, unsendable, useDocuments, useOrderRequests } from '../../lib/documents';
 import { DocumentItem, FileInput } from '../../ui/documents';
-import { Addr, Await, Btn, Dialog, Empty, ErrorNote, Failed, Flow, Head, Icon, Loading, Note, Sec, Table, Term, TextField, TxLink, WarrantTag, download, onSubmit, toast, useAction } from '../../ui/kit';
+import { AreaField, Addr, Await, Btn, Checks, Dialog, Empty, ErrorNote, Failed, Flow, Head, Icon, Loading, Note, Sec, Table, Term, TextField, TxLink, WarrantTag, download, onSubmit, toast, useAction } from '../../ui/kit';
 import { NotFound } from '../../ui/shell';
 import { Decisions, OnRecord, WarrantPaper, WarrantTrack } from '../../ui/warrant';
 
@@ -83,6 +84,75 @@ function Order({ w, orgId, canAdd }: { w: Warrant; orgId: string; canAdd: boolea
           </>
         )}
       </Await>
+    </Sec>
+  );
+}
+
+const STANDING = ['pending', 'approved', 'disclosed'];
+
+/** Asking Warrant Desk to block the account a warrant names, and what became of it. */
+function Block({ w }: { w: Warrant }) {
+  const qc = useQueryClient();
+  const requests = useBlockRequests(w.id);
+  const deny = useDenyList();
+  const [asking, setAsking] = useState(false);
+  const [reason, setReason] = useState('');
+  const [note, setNote] = useState('');
+  const [tried, setTried] = useState(false);
+  const account = w.subject.named ?? w.revealed;
+  const standing = STANDING.includes(w.status);
+  const refresh = () => qc.invalidateQueries({ queryKey: ['block-requests'] });
+  const ask = useAction(async () => {
+    await askToBlock(w.id, reason.trim(), note.trim());
+    await refresh();
+    setAsking(false);
+    toast('Sent to Warrant Desk');
+  });
+  const withdraw = useAction(async (id: string) => {
+    await withdrawBlockRequest(id);
+    await refresh();
+    toast('Your request was withdrawn');
+  });
+  const list = requests.data ?? [];
+  if (!standing && !list.length) return null;
+  const listed = account ? deny.data?.accounts.find((d) => d.account === account) : undefined;
+  const open = list.find((r) => !r.decidedAt);
+  const last = list.find((r) => r.decidedAt && r.outcome !== 'withdrawn');
+  const reasonOk = reason.trim().length >= 3;
+  const start = () => { setReason(''); setNote(''); setTried(false); ask.setError(null); setAsking(true); };
+  const askBtn = (label: string) => <Btn sm icon="ban" onClick={start}>{label}</Btn>;
+
+  return (
+    <Sec title="Block the account" sub="If money is at risk, Warrant Desk can stop the account from sending, receiving, moving money in or withdrawing.">
+      <Await q={requests} what="Your requests could not be loaded" lines={2}>
+        {() => listed ? (
+          <Note tone="ok" title="The account is blocked">Since {date(listed.at)}. The reason on the public record: “{listed.reason}”. <TxLink tx={listed.tx} /></Note>
+        ) : open ? (
+          <Note title="Waiting for Warrant Desk" action={<Btn sm busy={withdraw.busy} onClick={() => void withdraw.run(open.id)}>Withdraw</Btn>}>
+            {open.requestedBy ?? 'Someone'} asked on {dateTime(open.requestedAt)}, with the reason “{open.reason}”. You are emailed when they decide.
+          </Note>
+        ) : !standing ? (
+          last?.outcome === 'declined' ? <Note tone="warn" title="Warrant Desk did not block it">Their answer: “{last.answer}”</Note> : null
+        ) : !account ? (
+          <p>The public record hides this account, and a block is public: it would tell the holder. To ask for one, tell the holder first, from this page.</p>
+        ) : last?.outcome === 'declined' ? (
+          <Note tone="warn" title="Warrant Desk did not block it" action={askBtn('Ask again')}>Their answer: “{last.answer}”</Note>
+        ) : (
+          <div className="acts">{askBtn('Ask Warrant Desk to block it')}</div>
+        )}
+      </Await>
+      <ErrorNote error={withdraw.error} />
+      {asking && (
+        <Dialog title="Ask Warrant Desk to block this account?" onClose={() => setAsking(false)} busy={ask.busy} footer={<><Btn onClick={() => setAsking(false)} disabled={ask.busy}>Cancel</Btn><Btn kind="dng" submit="block-ask" busy={ask.busy}>Send the request</Btn></>}>
+          <form id="block-ask" onSubmit={onSubmit(() => { setTried(true); if (reasonOk) void ask.run(); })}>
+            <p>Account <Addr id={account!} /></p>
+            <AreaField label="Reason for the public record" max={160} value={reason} onChange={setReason} help="If they block it, this is published with the warrant number. Say what it rests on, and leave out personal details." error={tried && !reasonOk ? 'Write a reason that can be published.' : undefined} />
+            <AreaField label="Note for Warrant Desk" optional max={2000} rows={4} value={note} onChange={setNote} help="Only Warrant Desk staff read this. For example, why it is urgent or what the money is." />
+            <Checks items={[['warn', 'Warrant Desk decides', 'Only its compliance desk can block an account. You are emailed the answer.'], ['ok', 'The holder is told', 'If the account is blocked, they are emailed the public reason.'], ['ok', 'Nothing is taken', 'The balance stays in the account. A block only stops it moving.']]} />
+            <ErrorNote error={ask.error} />
+          </form>
+        </Dialog>
+      )}
     </Sec>
   );
 }
@@ -172,6 +242,7 @@ export default function WarrantDetail() {
         <WarrantPaper w={w} />
         <div>
           {ours && ctx.org.role !== 'member' && <Order w={w} orgId={ctx.org.id} canAdd={w.status === 'pending'} />}
+          {ours && ctx.org.role !== 'member' && <Block w={w} />}
           <Sec title="What each custodian decided"><Decisions w={w} council={council.data} /></Sec>
           {act && hidden && w.status !== 'withdrawn' && (
             <Sec title="The account holder has not been told">

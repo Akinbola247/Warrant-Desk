@@ -105,6 +105,7 @@ export default function Docs() {
     { id: 'asked', title: 'If an authority asks about you', body: (
       <>
         <p>You get an email and a message in the app. <b>Record requests</b> shows who asked, for which dates, and how each custodian voted. You cannot stop a warrant from there, but you can read all of it.</p>
+        <p>If Warrant Desk blocks your account, at an authority’s request or its own, you are emailed the reason. It is also on the public record. Your balance stays in the account, but nothing can move in or out until the block is lifted.</p>
         <p>Some authorities may delay telling you, for a limited time. The warrant is still public during that time, with the account hidden. <Lnk to="/public/rules">The rules for each country</Lnk> say who may do this and for how long.</p>
       </>
     ) },
@@ -136,6 +137,8 @@ export default function Docs() {
           ['Open the records', 'After two approvals, use the same passkey you filed with. The records open in your browser, and you can save them.'],
         ]} />
         <Note tone="info" title="Check that all three custodians can open the order">The warrant’s page shows who can open it and who has. If someone was not ready when you filed, share it with them from there.</Note>
+        <h3>Stopping money that is at risk</h3>
+        <p>From a warrant’s page you can ask Warrant Desk to block the account it names, for example when it holds the proceeds of a fraud. Give a reason for the public record, and a note only Warrant Desk staff read. Its compliance desk decides and emails you the answer. A blocked account cannot send, receive, move money in or withdraw, but nothing is taken from it. If the warrant hides the account, tell the holder first: a block is public.</p>
       </>
     ) },
     { id: 'custodian', title: 'For custodians', body: (

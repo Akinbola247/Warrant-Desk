@@ -18,7 +18,7 @@ const mailer = smtpMailer(cfg.smtp);
 const kyc = new Kyc(db, cfg);
 const relayer = new Relayer(db, cfg.chain, cfg.keys.relayers, warrantDeskPolicy(db, cfg.chain));
 const intake = new DepositIntake(db, cfg);
-const notifier = new Notifier(db, mailer, cfg.chain.contracts.registry, cfg.chain.contracts.token, cfg.origin);
+const notifier = new Notifier(db, mailer, cfg.chain.contracts.registry, cfg.chain.contracts.token, cfg.origin, cfg.chain.contracts.policy);
 const app = await buildServer({ db, cfg, mailer, kyc, relayer, intake, notifier });
 intake.setLogger(app.log);
 const accounts = new Accounts(db, cfg, relayer, kyc, app.log, intake);

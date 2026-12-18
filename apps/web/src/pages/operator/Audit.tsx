@@ -32,7 +32,10 @@ function did(e: Entry, orgs: Map<string, string>): string {
     case 'account.provisioned': return `created the account of ${org}`;
     case 'account.access_granted': return `gave someone signing access at ${org}`;
     case 'account.access_removed': return `removed someone’s signing access at ${org}`;
-    case 'account.denied': return `blocked account ${account}${why}`;
+    case 'account.denied': return `blocked account ${account}${s(d.requestId) ? ', as an authority asked' : ''}${why}`;
+    case 'block.requested': return `asked Warrant Desk to block account ${account}, named in warrant #${s(d.warrant)}${why}`;
+    case 'block.declined': return `declined the request to block account ${account} (warrant #${s(d.warrant)})${s(d.answer) && `. Answer: “${s(d.answer)}”`}`;
+    case 'block.withdrawn': return 'withdrew a request to block an account';
     case 'account.undenied': return `unblocked account ${account}${why}`;
     case 'requester.suspended': return `suspended the authority with account ${account}${why}`;
     case 'custodian.node_registered': return `switched on the node of ${org}`;
