@@ -283,6 +283,12 @@ Only the party kind, tier and country are stored. The country is public on purpo
   - It registers `K` as the token's auditor key and activates. It refuses to activate with fewer than two independent custodians.
   - The auditor key cannot be registered or rotated any other way (error `306`).
 - **Resharing.** `ReplaceCustodian` and `RefreshShares` move the council to `Resharing`. New shares must reproduce the same group key (error `328`), so the auditor key never changes.
+- **Carrying over to a new registry.** A deployed contract cannot be replaced in place, and the token reads its auditor key, for good, from the registry it was built with. New registry rules therefore go into a new registry that continues the old council:
+  - `carry_over(predecessor)` (admin, only on a registry with no custodians yet) copies the three seats with their public key shares, the epoch, the timelocks and the baseline rules from an active registry. It refuses unless the copied shares make exactly the predecessor's key (error `330`), so the nodes keep their shares and every balance stays readable under the same key.
+  - `carry_over_requester(account)` (anyone) copies one authority that was active at the carry-over, with the date it was approved. It decides nothing.
+  - The events `council_carried_over`, `seat_carried_over` and `requester_carried_over` record it, and name the predecessor.
+  - The token keeps reading the key from the earlier registry, which the deployment names as `auditor`. The API's upkeep keeps it, its code and the key alive.
+  - [`scripts/carry-over.sh`](scripts/carry-over.sh) does all of it and updates the deployment file. Then the API and the nodes are redeployed.
 - **Governance.**
   - The operator or a custodian proposes; two custodians approve; the change executes after its timelock.
   - Timelocks: scope rules 7 days, custodian change 7 days. Accreditation is 0 on this demo deployment so an approved authority can be executed at once. Restore that parameter to 2 days before offering the product to users. The authority checklist says so.
@@ -528,7 +534,8 @@ The independence rule requires at least two of three custodians to be independen
 - **The compliance desk can verify people by hand** on a server without Self. That path has no document nullifier, so one document could verify several accounts there. A server with Self never offers it.
 - **PRF is required.** Authenticators without the PRF extension can sign in but cannot hold a confidential balance. The web app says so.
 - **Rent.** Keeping the deployment alive costs the operator about 470 XLM per 90 days, mostly rent on contract code. The API's upkeep pays it from the relayer channels, which must stay funded.
-- **Fixed parameters.** Delays and baseline rules are constructor parameters. Changing them requires a redeploy before launch, or governance (`SetProfile`) for profiles.
+- **Fixed parameters.** Delays and baseline rules are constructor parameters. Changing them takes governance (`SetProfile`) for profiles, or a new registry that carries the council over.
+- **A carried-over deployment depends on its earlier registry.** The token reads the council key from it on every payment, so it must stay alive (the upkeep sees to it). Countries assigned to their own rule set are not carried over: the live deployment had none.
 
 ---
 
@@ -546,7 +553,7 @@ apps/node/            custodian node
 apps/web/             web app
 contracts/wasm/       the built contracts, deployed by scripts/deploy-testnet.sh
 scripts/              local.sh (run everything), deploy-testnet.sh, council-local.sh,
-                      dev-api.sh, preflight.mjs, production.sh, build-circuits.sh
+                      carry-over.sh, dev-api.sh, preflight.mjs, production.sh, build-circuits.sh
 deployments/          testnet.json and production.json: addresses, roles, start ledger, nodes
 compose.yaml          Postgres and the mail catcher, for scripts/local.sh
 tools/bin/            pinned nargo and bb (git-ignored, project-local)
@@ -647,18 +654,19 @@ The roles (admin, KYC service, compliance desk, operator and three relayer chann
 | | |
 |---|---|
 | Custodian nodes | Three Fly apps, each with its own volume and key share: [node 1](https://warrant-desk-node-1.fly.dev/status), [node 2](https://warrant-desk-node-2.fly.dev/status), [node 3](https://warrant-desk-node-3.fly.dev/status). Each status page shows its seat, its public key share and how far it has indexed the token's events |
-| Council | Seated and active since 16 December 2026, epoch 1. The three public key shares on Stellar match the nodes', and make the token's auditor key ([public council page](https://warrant-desk.fly.dev/public/council)) |
-| Authorities | One accredited by two custodian votes on 17 December 2026 ([approved authorities](https://warrant-desk.fly.dev/public/authorities)) |
+| Council | Seated and active since 16 December 2026, epoch 1. Carried over to a new registry on 18 December 2026 with the same three seats and key shares. The shares on Stellar match the nodes', and make the token's auditor key ([public council page](https://warrant-desk.fly.dev/public/council)) |
+| Authorities | One accredited by two custodian votes on 17 December 2026, carried over with that date ([approved authorities](https://warrant-desk.fly.dev/public/authorities)) |
 | Identity | Self, with a test key: it accepts the mock passports the Self app can create, not real documents. A live key (`sk_live_`), which costs Self credits, would accept real ones |
 | Email | Sent through SMTP |
-| Contracts | Deployed on 16 December 2026, before warrants about unverified accounts were allowed. Until they are redeployed, the live registry refuses a warrant about an account that is not verified |
+| Contracts | Token, policy, verifier and accounts deployed on 16 December 2026. The registry was replaced on 18 December 2026 by carrying the council over, so warrants may name unverified accounts. Balances, accounts and verifications did not move |
 
-`DEPLOYMENT=production scripts/deploy-testnet.sh` deployed it. The web build picks the deployment with `VITE_WD_DEPLOYMENT` (the Docker build argument `WD_DEPLOYMENT`), and the API and nodes with `WD_NETWORK`.
+`DEPLOYMENT=production scripts/deploy-testnet.sh` deployed it, and `scripts/carry-over.sh production` moved it to the current registry. The web build picks the deployment with `VITE_WD_DEPLOYMENT` (the Docker build argument `WD_DEPLOYMENT`), and the API and nodes with `WD_NETWORK`.
 
 | Contract | Address |
 |---|---|
 | wd-token | `CANR3DKLCPL3ITKLU3JVZCILTHZCQPYLPLZWEMQMETPB6NWSSFELAY52` |
-| wd-registry | `CBAVKLBHVPWXPCYXBR7MMPD4LN6FBJXCJRVFHNW6GRUWIFD4E2QWB3QN` |
+| wd-registry | `CB5HVETCQRDIHPBGETQJH67S63VOSHQLQDISFUFCXLNGACQL7H3RPFGI` |
+| wd-registry, earlier (holds the key the token reads) | `CBAVKLBHVPWXPCYXBR7MMPD4LN6FBJXCJRVFHNW6GRUWIFD4E2QWB3QN` |
 | wd-policy | `CA7PQOMY7P3WFYJQXMCR322VJCOI7VASM55EWS6UDZFBBW5YA2X7DEEX` |
 | wd-verifier | `CAATBW3TJUIOKNYVL3R3A3ZP6U4TXRPPEL7RBTK4KCGHRLY75NZ6ERBL` |
 | wd-webauthn | `CATBELES5SASXESISR42C2GYUTRBC6RTJYYDM3OUEAZWL63HPJTCIJAH` |
@@ -681,10 +689,10 @@ Each node's state key is in `.council/production/` (gitignored). Back it up offl
 
 | | |
 |---|---|
-| Contracts (7) | Done, with 49 unit tests. Built copies in `contracts/wasm` |
+| Contracts (7) | Done, with 57 unit tests. Built copies in `contracts/wasm` |
 | SDK (cryptography, prover, wallet, threshold, documents) | Done; 40 tests, including real proofs verified on testnet |
 | Custodian node | Done; 11 tests (three nodes over HTTP: key generation, disclosure opened end to end, refusals, sealed warrants including unverified subjects, resharing) |
-| API (auth, identity, accounts, relayer, archive, notices, documents, faucet) | Done; 54 tests, plus 10 that need a running local council. They include passkey sign-up, Self webhook signatures and one-document-one-account, the compliance desk's checks of people and businesses, account deployment, passkey-signed relayed calls on testnet, encrypted documents and their readers, a legal name that locks after verification, a once-a-day testnet faucet, and one-origin serving |
+| API (auth, identity, accounts, relayer, archive, notices, documents, faucet) | Done; 56 tests, plus 10 that need a running local council. They include passkey sign-up, Self webhook signatures and one-document-one-account, the compliance desk's checks of people and businesses, account deployment, passkey-signed relayed calls on testnet, encrypted documents and their readers, a legal name that locks after verification, a once-a-day testnet faucet, and one-origin serving |
 | Web app | Every party's screens, the confidential wallet, payroll and documents run on the API and the chain. Proofs are generated in the browser. Pages load on demand; the Stellar SDK, signing code and prover load only where they are used |
 | Run it yourself | `scripts/local.sh` sets up and runs every service from a fresh clone, with its own contracts, keys, database and mail catcher |
 | Live site | warrant-desk.fly.dev with three custodian nodes, an active council and one accredited authority. See [Live deployment](#live-deployment) |
