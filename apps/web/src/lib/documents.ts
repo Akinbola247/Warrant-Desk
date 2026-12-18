@@ -85,6 +85,23 @@ export const list = (w: Where) => api<{ documents: Doc[] }>(`/documents?${query(
 export const useDocuments = (w: Where, enabled = true) =>
   useQuery({ queryKey: ['documents', w.kind, w.orgId ?? w.account, w.fingerprint ?? ''], queryFn: () => list(w), enabled, refetchInterval: 30_000 });
 
+export interface OrderRequest { id: string; custodian: string; by?: string; requestedAt: string; answeredAt: string | null }
+
+/** Requests to share a warrant's order: every one for its authority, a custodian's own for a custodian. */
+export const useOrderRequests = (warrant: number | undefined, enabled = true) =>
+  useQuery({
+    queryKey: ['order-requests', warrant],
+    queryFn: () => api<{ requests: OrderRequest[] }>(`/warrants/${warrant}/order-requests`).then((r) => r.requests),
+    enabled: enabled && warrant !== undefined,
+    refetchInterval: 30_000,
+  });
+
+/** A custodian asks the authority to share the order. Its passkey has to be able to receive the file first. */
+export async function requestOrder(warrant: number) {
+  await getReady();
+  return api<{ requestedAt: string; authority: string; told: number; again: boolean }>(`/warrants/${warrant}/order-request`, {});
+}
+
 /** Makes sure this person's own passkey can receive documents; at most one prompt. */
 async function getReady() {
   const { passkeys } = await fetchMe();

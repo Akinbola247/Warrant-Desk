@@ -42,6 +42,7 @@ function did(e: Entry, orgs: Map<string, string>): string {
     case 'document.added': return `added ${PAPER[s(d.kind)] ?? 'a document'} for ${org}`;
     case 'document.opened': return `opened ${PAPER[s(d.kind)] ?? 'a document'} of ${org}`;
     case 'document.removed': return `removed ${PAPER[s(d.kind)] ?? 'a document'} of ${org}`;
+    case 'order.requested': return `asked ${org} to share the signed order of warrant #${s(d.warrant)}`;
     case 'document.shared': return `shared a document with ${s(d.shared)} more ${d.shared === 1 ? 'passkey' : 'passkeys'}`;
     case 'profile.name': return `changed a legal name from ${s(d.from)} to ${s(d.to)}`;
     case 'faucet.drip': return `took test USDC for account ${account}`;

@@ -4,11 +4,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { StrKey } from '@stellar/stellar-sdk';
 import { api } from '../../lib/client';
 import { OPEN, type Statement, collect, statementCsv } from '../../lib/disclosure';
-import { plural, sha256Hex, unixDate, unixDateTime, usdc, usdcPlain } from '../../lib/format';
+import { dateTime, plural, sha256Hex, unixDate, unixDateTime, usdc, usdcPlain } from '../../lib/format';
 import { type Warrant, useCouncil, useWarrants } from '../../lib/queries';
 import { revealSubject, withdrawWarrant } from '../../lib/registry';
 import { useOrgContext } from '../../lib/useOrg';
-import { ACCEPT, addDocument, unsendable, useDocuments } from '../../lib/documents';
+import { ACCEPT, type Doc, addDocument, unsendable, useDocuments, useOrderRequests } from '../../lib/documents';
 import { DocumentItem, FileInput } from '../../ui/documents';
 import { Addr, Await, Btn, Dialog, Empty, ErrorNote, Failed, Flow, Head, Icon, Loading, Note, Sec, Table, Term, TextField, TxLink, WarrantTag, download, onSubmit, toast, useAction } from '../../ui/kit';
 import { NotFound } from '../../ui/shell';
@@ -37,6 +37,23 @@ function Records({ s }: { s: Statement }) {
   );
 }
 
+/** Custodians who asked for the order and cannot open it yet, with what answers them. */
+function Asked({ w, d }: { w: Warrant; d: Doc | undefined }) {
+  const requests = useOrderRequests(w.id, w.status === 'pending');
+  const open = (requests.data ?? []).filter((r) => !r.answeredAt);
+  if (w.status !== 'pending' || !open.length) return null;
+  const who = [...new Set(open.map((r) => r.custodian))];
+  const names = who.length > 1 ? `${who.slice(0, -1).join(', ')} and ${who.at(-1)}` : who[0];
+  return (
+    <Note tone="warn" title={`${names} ${who.length > 1 ? 'ask' : 'asks'} for the signed order`}>
+      {!d ? 'Choose the exact file you filed with, below. It is encrypted on your device, and only the custodians can open it.'
+        : d.boxes.length ? 'Choose “Share with everyone who is ready” below. Your passkey gives the file to the custodians only, and Warrant Desk cannot open it.'
+          : `Only ${d.addedBy ?? 'the officer who sent it'} can share it: the file is locked to their passkey and to the custodians’.`}
+      {' '}Asked {dateTime(open.at(-1)!.requestedAt)}.
+    </Note>
+  );
+}
+
 /** The signed order behind a warrant: who can open it, or a way to add it. */
 function Order({ w, orgId, canAdd }: { w: Warrant; orgId: string; canAdd: boolean }) {
   const qc = useQueryClient();
@@ -46,11 +63,12 @@ function Order({ w, orgId, canAdd }: { w: Warrant; orgId: string; canAdd: boolea
   const add = useAction(async (name: string, bytes: Uint8Array) => {
     if ((await sha256Hex(bytes)) !== w.docHash.toLowerCase()) return setBad('This is not the file the warrant was filed with. It has to be exactly the same one.');
     await addDocument('order', orgId, name, bytes);
-    await qc.invalidateQueries({ queryKey: ['documents'] });
+    await Promise.all(['documents', 'order-requests'].map((k) => qc.invalidateQueries({ queryKey: [k] })));
     toast('Encrypted and sent to the custodians');
   });
   return (
     <Sec title="The signed order" sub="Only the custodians and the officer who sent it can open it.">
+      {docs.data && <Asked w={w} d={docs.data[0]} />}
       <Await q={docs} what="The order could not be loaded" lines={2}>
         {([d]) => d ? <DocumentItem d={d} readers /> : (
           <>

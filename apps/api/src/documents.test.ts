@@ -188,6 +188,83 @@ describe('the signed order', () => {
   }, 60_000);
 });
 
+describe('asking the authority for its order', () => {
+  const emailOf = async (p: Person) => (await db.query('select email from users where id = $1', [p.id])).rows[0].email as string;
+  const ask = (p: Person | null, id: number) => call(p, 'POST', `/warrants/${id}/order-request`, {});
+  const asked = (p: Person, id: number) => call(p, 'GET', `/warrants/${id}/order-requests`);
+  // A fresh server: rate limits count by address, and every test request comes from the same one.
+  beforeAll(async () => {
+    await app.close();
+    app = await buildServer({ db, cfg, mailer });
+  });
+
+  it('lets a custodian who cannot open it ask the officer who sent it, who shares it with the custodians alone', async () => {
+    const hash = files.fingerprintOf(new TextEncoder().encode('order four'));
+    await file(20, authority.account, hash);
+    expect((await add(officer, 'order', authority.id, 'order four')).res.statusCode).toBe(200);
+    const newcomer = await person('Newcomer');
+    const first = (await db.query(`select id from organizations where legal_name = 'First'`)).rows[0].id;
+    await db.query('insert into memberships (user_id, org_id, role) values ($1, $2, $3)', [newcomer.id, first, 'officer']);
+    expect((await orders(newcomer, hash)).json().documents[0].boxes).toEqual([]);
+
+    expect((await ask(null, 20)).statusCode).toBe(401);
+    for (const p of [stranger, viewer, officer, staff, c1viewer]) expect((await ask(p, 20)).statusCode).toBe(403);
+    expect((await ask(c1, 20)).json().error).toMatch(/already open/);
+    sent.length = 0;
+    const r = await ask(newcomer, 20);
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ authority: 'Revenue Office', told: 1, again: false });
+    // Only the officer who sent it can share it, so only they are asked.
+    expect(sent.map((m) => [m.to, m.subject])).toEqual([[await emailOf(officer), 'First asks for the signed order of warrant #20']]);
+    expect(sent[0].text).toContain('/warrants/20');
+    expect((await ask(newcomer, 20)).json()).toMatchObject({ told: 0, again: true });
+    expect(sent).toHaveLength(1);
+
+    expect((await asked(officer, 20)).json().requests).toMatchObject([{ custodian: 'First', answeredAt: null }]);
+    expect((await asked(colleague, 20)).json().requests).toHaveLength(1);
+    expect((await asked(c2, 20)).json().requests).toEqual([]); // another custodian sees only its own
+    expect((await asked(newcomer, 20)).json().requests).toMatchObject([{ custodian: 'First', by: 'Newcomer' }]);
+    expect((await asked(stranger, 20)).statusCode).toBe(404);
+
+    // The officer's browser seals the file's key to the custodians who are ready, and to nobody else.
+    const [d] = (await orders(officer, hash)).json().documents;
+    expect(d.missing.map((m: { credentialId: string }) => m.credentialId)).toEqual([newcomer.credentialId]);
+    const key = files.openFileKey(officer.root, d.boxes[0].sealed, hash, officer.credentialId);
+    const box = (p: Person) => ({ keys: [{ credentialId: p.credentialId, sealed: files.shareFileKey(key, hash, sealingKeypair(p.root).publicKey, p.credentialId) }] });
+    for (const p of [colleague, staff, stranger]) expect((await call(officer, 'POST', `/documents/${d.id}/keys`, box(p))).statusCode).toBe(400);
+    sent.length = 0;
+    expect((await call(officer, 'POST', `/documents/${d.id}/keys`, box(newcomer))).json()).toEqual({ shared: 1 });
+    expect(sent.map((m) => [m.to, m.subject])).toEqual([[await emailOf(newcomer), 'The signed order for warrant #20 was shared with you']]);
+    expect(await read(newcomer, (await orders(newcomer, hash)).json().documents[0])).toMatchObject({ text: 'order four' });
+    expect((await asked(officer, 20)).json().requests[0].answeredAt).toBeTruthy();
+  });
+
+  it('asks everyone acting for the authority when the order was never sent, and stops once the warrant is decided', async () => {
+    const hash = files.fingerprintOf(new TextEncoder().encode('order five'));
+    await file(21, authority.account, hash);
+    sent.length = 0;
+    expect((await ask(c1, 21)).json()).toMatchObject({ told: 2 });
+    expect(sent.map((m) => m.to).sort()).toEqual([await emailOf(officer), await emailOf(colleague)].sort());
+    expect(sent[0].text).toContain('It was not sent in Warrant Desk');
+    sent.length = 0;
+    expect((await add(colleague, 'order', authority.id, 'order five')).res.statusCode).toBe(200);
+    expect(sent.map((m) => [m.to, m.subject])).toContainEqual([await emailOf(c1), 'The signed order for warrant #21 was shared with you']);
+
+    await file(22, authority.account, files.fingerprintOf(new TextEncoder().encode('order six')));
+    await event('warrant_withdrawn', ['22'], {});
+    expect((await ask(c1, 22)).statusCode).toBe(409);
+    expect((await ask(c1, 99)).statusCode).toBe(404);
+  });
+
+  it('waits until the custodian’s own passkey can receive the file', async () => {
+    const unready = await person('Unready', { ready: false });
+    const second = (await db.query(`select id from organizations where legal_name = 'Second'`)).rows[0].id;
+    await db.query('insert into memberships (user_id, org_id, role) values ($1, $2, $3)', [unready.id, second, 'admin']);
+    await file(23, authority.account, files.fingerprintOf(new TextEncoder().encode('order seven')));
+    expect((await ask(unready, 23)).json().error).toMatch(/cannot receive documents yet/);
+  });
+});
+
 describe('a business’s papers', () => {
   const list = (p: Person) => call(p, 'GET', `/documents?kind=business&orgId=${business.id}`);
 

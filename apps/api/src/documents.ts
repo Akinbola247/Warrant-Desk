@@ -280,7 +280,7 @@ export class Documents {
   }
 
   /** Adds people who may open a document but could not be given its key before. */
-  async share(userId: string, id: string, keys: KeyFor[]): Promise<{ shared: number }> {
+  async share(userId: string, id: string, keys: KeyFor[]): Promise<{ shared: number; kind: DocumentKind; orgId: string; fingerprint: string }> {
     const d = await this.find(userId, id);
     if (!(await this.holds(userId, id))) throw new DocumentError(403, 'only someone who can open this document can share it');
     const allowed = new Set((await this.audience(d.kind)).flatMap((g) => g.people.flatMap((p) => p.passkeys.map((k) => k.credentialId))));
@@ -289,7 +289,7 @@ export class Documents {
       if (!allowed.has(k.credentialId)) throw new DocumentError(400, 'this document is not for that person');
       shared += (await this.db.query('insert into document_keys (document_id, credential_id, sealed, shared_by) values ($1,$2,$3,$4) on conflict do nothing', [id, k.credentialId, JSON.stringify(k.sealed), userId])).rowCount ?? 0;
     }
-    return { shared };
+    return { shared, kind: d.kind, orgId: d.org_id, fingerprint: d.fingerprint };
   }
 
   private async businessStatus(orgId: string): Promise<string> {
@@ -310,6 +310,110 @@ export class Documents {
     }
     if (d.kind === 'business') return ['not_started', 'retry'].includes(await this.businessStatus(d.org_id)) ? undefined : 'the papers cannot change while they are being checked, or after';
     return (await this.putForward(d.org_id)).has(d.fingerprint) ? 'custodians were asked to vote on this paper, so it has to stay' : undefined;
+  }
+
+  // ------------------------------------------------------------ asking an authority for its order
+
+  private async orderOf(orgId: string, fingerprint: string) {
+    return (await this.db.query(`select id, uploaded_by from documents where kind = 'order' and org_id = $1 and fingerprint = $2`, [orgId, fingerprint])).rows[0] as
+      { id: string; uploaded_by: string | null } | undefined;
+  }
+
+  /** The warrant and the authority that filed it, for a request about its order. */
+  private async warrantFor(warrantId: number) {
+    const w = (await this.view.warrants()).find((x) => x.id === warrantId);
+    if (!w) throw new DocumentError(404, 'no such warrant');
+    const authority = (await this.db.query(`select o.id, o.legal_name from accounts a join organizations o on o.id = a.org_id where a.address = $1 and o.kind = 'authority'`, [w.requester])).rows[0] as
+      { id: string; legal_name: string } | undefined;
+    if (!authority) throw new DocumentError(404, 'the authority that filed this warrant is not on Warrant Desk');
+    return { w, authority, fingerprint: w.docHash.toLowerCase() };
+  }
+
+  private async emails(userIds: string[]) {
+    return (await this.db.query('select id, email from users where id = any($1)', [userIds])).rows as { id: string; email: string }[];
+  }
+
+  /**
+   * A custodian asks the authority to share the signed order behind a pending
+   * warrant. It records the request and says whom to tell; sharing stays with
+   * the authority, whose browser alone can give the custodians the file's key.
+   * Asking again within a day returns the open request without telling anyone again.
+   */
+  async requestOrder(userId: string, warrantId: number) {
+    const { w, authority, fingerprint } = await this.warrantFor(warrantId);
+    const custodian = (await this.custodians()).find((g) => g.people.some((p) => p.user_id === userId));
+    if (!custodian) throw new DocumentError(403, 'only owners, admins and officers of a custodian with a seat can ask for an order');
+    if (w.status !== 'pending') throw new DocumentError(409, 'this warrant has been decided, so the order is no longer needed for it');
+    const doc = await this.orderOf(authority.id, fingerprint);
+    if (doc && (await this.holds(userId, doc.id))) throw new DocumentError(409, 'you can already open the order');
+    if (!(await this.myPasskeys(userId)).some((k) => k.sealing_key)) {
+      throw new DocumentError(409, 'your passkey cannot receive documents yet. Reload this page on the device you sign in with, then ask again');
+    }
+    const open = (await this.db.query(
+      `select id, created_at from order_requests where registry = $1 and warrant_id = $2 and custodian_org_id = $3
+       and answered_at is null and created_at > now() - interval '1 day' order by created_at desc limit 1`,
+      [this.view.registry, warrantId, custodian.orgId],
+    )).rows[0];
+    if (open) return { id: open.id as string, requestedAt: (open.created_at as Date).toISOString(), told: [], authority: authority.legal_name, custodian: custodian.name, warrant: w, authorityOrgId: authority.id, custodianOrgId: custodian.orgId, sent: Boolean(doc) };
+    // Only the officer who sent the order can share it on; anyone acting for the authority can send it.
+    const acting = (await this.people(authority.id, ACTING)).map((p) => p.user_id);
+    const told = doc?.uploaded_by && acting.includes(doc.uploaded_by) ? [doc.uploaded_by] : acting;
+    const r = (await this.db.query(
+      'insert into order_requests (registry, warrant_id, custodian_org_id, requested_by) values ($1,$2,$3,$4) returning id, created_at',
+      [this.view.registry, warrantId, custodian.orgId, userId],
+    )).rows[0];
+    return { id: r.id as string, requestedAt: (r.created_at as Date).toISOString(), told: await this.emails(told), authority: authority.legal_name, custodian: custodian.name, warrant: w, authorityOrgId: authority.id, custodianOrgId: custodian.orgId, sent: Boolean(doc) };
+  }
+
+  /** Requests about one warrant's order: all of them for the authority, a custodian's own for a custodian. */
+  async orderRequests(userId: string, warrantId: number) {
+    const { authority } = await this.warrantFor(warrantId);
+    const forAuthority = ACTING.includes((await this.role(userId, authority.id)) ?? '');
+    const custodian = (await this.custodians()).find((g) => g.people.some((p) => p.user_id === userId));
+    if (!forAuthority && !custodian) throw new DocumentError(404, 'no such warrant');
+    const names = new Map((await this.custodians()).map((g) => [g.orgId, g.name]));
+    const rows = (await this.db.query(
+      `select r.id, r.custodian_org_id, r.created_at, r.answered_at, u.name as by from order_requests r left join users u on u.id = r.requested_by
+       where r.registry = $1 and r.warrant_id = $2 and ($3::uuid is null or r.custodian_org_id = $3) order by r.created_at desc`,
+      [this.view.registry, warrantId, forAuthority ? null : custodian!.orgId],
+    )).rows;
+    return {
+      requests: rows.map((r) => ({
+        id: r.id as string,
+        custodian: names.get(r.custodian_org_id) ?? 'A former custodian',
+        by: forAuthority ? undefined : (r.by as string | null) ?? undefined,
+        requestedAt: (r.created_at as Date).toISOString(),
+        answeredAt: r.answered_at ? (r.answered_at as Date).toISOString() : null,
+      })),
+    };
+  }
+
+  /**
+   * After an order is sent or shared: the open requests it answered, now that
+   * someone acting for each asking custodian can open it.
+   */
+  async answerRequests(orgId: string, fingerprint: string) {
+    const doc = await this.orderOf(orgId, fingerprint);
+    const address = (await this.org(orgId)).address;
+    if (!doc || !address) return [];
+    const warrants = await this.ordersOf(address, fingerprint);
+    if (!warrants.length) return [];
+    const custodians = await this.custodians();
+    const holders = new Set((await this.db.query('select credential_id from document_keys where document_id = $1', [doc.id])).rows.map((r) => r.credential_id as string));
+    const able = new Set(custodians.filter((g) => g.people.some((p) => p.passkeys.some((k) => holders.has(k.credentialId)))).map((g) => g.orgId));
+    const open = (await this.db.query(
+      `select id, warrant_id, custodian_org_id, requested_by from order_requests where registry = $1 and warrant_id = any($2) and answered_at is null`,
+      [this.view.registry, warrants.map((w) => w.id)],
+    )).rows.filter((r) => able.has(r.custodian_org_id));
+    if (!open.length) return [];
+    await this.db.query('update order_requests set answered_at = now() where id = any($1)', [open.map((r) => r.id)]);
+    const people = await this.emails(open.map((r) => r.requested_by).filter(Boolean));
+    return open.map((r) => ({
+      warrantId: Number(r.warrant_id),
+      custodianOrgId: r.custodian_org_id as string,
+      authority: warrants[0].requesterName,
+      person: people.find((p) => p.id === r.requested_by),
+    }));
   }
 
   async remove(userId: string, id: string): Promise<Row> {

@@ -129,6 +129,39 @@ export class Notifier {
     }
   }
 
+  /** A custodian cannot open the signed order behind a warrant and asks the authority to share it. */
+  async orderRequested(r: {
+    id: string; told: Person[]; custodian: string; sent: boolean; authorityOrgId: string;
+    warrant: { id: number; reference: string };
+  }): Promise<void> {
+    const link = `${this.appOrigin}/org/${r.authorityOrgId}/warrants/${r.warrant.id}`;
+    await this.deliver({
+      people: r.told,
+      kind: 'order_requested',
+      title: `${r.custodian} asks for the signed order of warrant #${r.warrant.id}`,
+      body: `${r.custodian}, a custodian, cannot open the signed order for warrant #${r.warrant.id} (reference ${r.warrant.reference}) and needs it to decide.\n\n`
+        + (r.sent
+          ? 'Open the warrant and choose "Share with everyone who is ready". Your passkey gives the file to the custodians only. Warrant Desk cannot open it.'
+          : 'It was not sent in Warrant Desk. Open the warrant and choose the exact file you filed with. It is encrypted on your device, and only the custodians can open it.')
+        + `\n\nOpen the warrant: ${link}`,
+      dedupe: `order-request:${r.id}`,
+    });
+  }
+
+  /** The authority shared the order a custodian asked for. */
+  async orderShared(answered: { warrantId: number; custodianOrgId: string; authority?: string; person?: Person }[]): Promise<void> {
+    for (const a of answered) {
+      if (!a.person) continue;
+      await this.deliver({
+        people: [a.person],
+        kind: 'order_shared',
+        title: `The signed order for warrant #${a.warrantId} was shared with you`,
+        body: `${a.authority ?? 'The authority'} shared it, as you asked. You can open it now and check it before you vote.\n\nOpen the warrant: ${this.appOrigin}/org/${a.custodianOrgId}/review/${a.warrantId}`,
+        dedupe: `order-shared:${this.registryId}:${a.warrantId}:${a.custodianOrgId}`,
+      });
+    }
+  }
+
   private async noticesFor(e: ChainEvent): Promise<Notice[]> {
     if (e.contractId === this.tokenId) return this.paymentNotices(e);
     if (e.contractId === this.registryId) return this.registryNotices(e);

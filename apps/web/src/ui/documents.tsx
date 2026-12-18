@@ -59,7 +59,7 @@ export function DocumentItem({ d, readers }: { d: Doc; readers?: boolean }) {
   const name = useDocumentName(d);
   const { opened, open } = useOpened();
   const [removing, setRemoving] = useState(false);
-  const refresh = () => qc.invalidateQueries({ queryKey: ['documents'] });
+  const refresh = () => Promise.all(['documents', 'order-requests'].map((k) => qc.invalidateQueries({ queryKey: [k] })));
   const share = useAction(async () => {
     const n = await shareOn(d);
     await refresh();

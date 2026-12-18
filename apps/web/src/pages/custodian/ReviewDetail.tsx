@@ -3,18 +3,45 @@ import { useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { read as readContract } from '@warrant-desk/chain';
 import { chain } from '../../lib/client';
-import { date, periodOf, plural, sha256Hex, unixDate } from '../../lib/format';
+import { date, dateTime, periodOf, plural, sha256Hex, unixDate } from '../../lib/format';
 import { useRequesters, useRules, useWarrants } from '../../lib/queries';
 import { voteWarrant } from '../../lib/registry';
 import { scopeRule } from '../../lib/scope';
 import { useOrgContext } from '../../lib/useOrg';
-import { useDocuments } from '../../lib/documents';
+import { requestOrder, useDocuments, useOrderRequests } from '../../lib/documents';
 import { KIND_INDEX } from '../../ui/approval';
 import { FileInput, OpenedActions, useOpened } from '../../ui/documents';
 import { AreaField, Btn, Check, Checks, Dialog, Empty, ErrorNote, Failed, Head, Icon, KV, Lnk, Loading, Note, Sec, WarrantTag, toast, useAction } from '../../ui/kit';
 import { NotFound } from '../../ui/shell';
 import { Decisions, OnRecord, WarrantPaper, seatName } from '../../ui/warrant';
 import { useSeat } from './common';
+
+/** Asks the authority to share the signed order with this custodian. It gives no access by itself. */
+function AskForOrder({ warrant, authority, pending }: { warrant: number; authority: string; pending: boolean }) {
+  const qc = useQueryClient();
+  const requests = useOrderRequests(warrant, pending);
+  const ask = useAction(async () => {
+    const r = await requestOrder(warrant);
+    await qc.invalidateQueries({ queryKey: ['order-requests', warrant] });
+    toast(r.again ? `You already asked ${authority} today` : `${authority} was emailed`);
+  });
+  if (!pending) return null;
+  const last = requests.data?.[0];
+  const waiting = last && !last.answeredAt && Date.now() - Date.parse(last.requestedAt) < 86_400_000;
+  return (
+    <>
+      {waiting ? (
+        <p className="fine"><Icon name="check" size={15} /> {last.by ? `${last.by} asked` : 'Asked'} {authority} on {dateTime(last.requestedAt)}. You get an email when it is shared with you. You can ask again after a day.</p>
+      ) : (
+        <p className="fine">
+          <Btn sm icon="mail" busy={ask.busy} onClick={() => { ask.setError(null); ask.run(); }}>{ask.busy ? 'Asking…' : `Ask ${authority} to share it`}</Btn>
+          {' '}We email them. Only the custodians and the officer who filed can ever open the order.
+        </p>
+      )}
+      <ErrorNote error={ask.error} />
+    </>
+  );
+}
 
 export default function ReviewDetail() {
   const { id } = useParams();
@@ -109,7 +136,10 @@ export default function ReviewDetail() {
             ) : !seat || ctx.org.role === 'member' ? (
               <Note title="You cannot open the order">{seat ? 'Owners, admins and officers of a custodian can.' : 'Only custodians who hold a seat can.'}</Note>
             ) : order ? (
-              <Note tone="warn" title="The order was sent before your passkey could receive it">It is shared with you the next time another custodian opens it, or when the authority shares it from the warrant’s page. You can also ask the authority for a copy.</Note>
+              <>
+                <Note tone="warn" title="The order was sent before your passkey could receive it">It is shared with you the next time another custodian opens it, or when the authority shares it from the warrant’s page.</Note>
+                <AskForOrder warrant={w.id} authority={w.requesterName ?? 'the authority'} pending={w.status === 'pending'} />
+              </>
             ) : orders.isError ? (
               <Note tone="warn" title="The order could not be loaded" action={<Btn sm onClick={() => orders.refetch()}>Try again</Btn>}>You can still compare a copy the authority sends you.</Note>
             ) : (
@@ -118,6 +148,9 @@ export default function ReviewDetail() {
                 <div><b>The authority has not sent the order here</b><span>Ask them to add it, or choose the copy they sent you. Your copy is compared on your computer and not uploaded.</span></div>
                 <Btn sm onClick={() => file.current?.click()}>Choose file</Btn>
               </div>
+            )}
+            {!local && !opened && !order && !orders.isError && !orders.isPending && seat && ctx.org.role !== 'member' && (
+              <AskForOrder warrant={w.id} authority={w.requesterName ?? 'the authority'} pending={w.status === 'pending'} />
             )}
             <ErrorNote error={open.error} />
             {!local && order && <p className="fine"><Lnk onClick={() => file.current?.click()}>Compare a copy you already have</Lnk></p>}

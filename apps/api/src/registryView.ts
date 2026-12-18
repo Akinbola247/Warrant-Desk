@@ -137,7 +137,7 @@ export interface WarrantView {
 export class RegistryView {
   constructor(
     private readonly db: Db,
-    private readonly registry: string,
+    readonly registry: string,
     private readonly policy: string,
   ) {}
 

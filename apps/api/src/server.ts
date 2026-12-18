@@ -583,7 +583,10 @@ export async function buildServer(s: Services) {
       .parse(req.body);
     const r = await documents.add(userId, { ...b, info: Buffer.from(b.info, 'base64'), content: Buffer.from(b.content, 'base64') });
     await audit(userId, 'document.added', r.id, { kind: b.kind, orgId: b.orgId, fingerprint: b.fingerprint, size: b.size });
-    if (b.kind === 'order') await notifier.orderAdded(r.warrants);
+    if (b.kind === 'order') {
+      await notifier.orderAdded(r.warrants);
+      await notifier.orderShared(await documents.answerRequests(b.orgId, b.fingerprint));
+    }
     return { id: r.id };
   });
 
@@ -599,8 +602,27 @@ export async function buildServer(s: Services) {
     const userId = await requireUser(req);
     const { id } = documentId.parse(req.params);
     const r = await documents.share(userId, id, z.object({ keys: fileKeys }).parse(req.body).keys);
-    if (r.shared) await audit(userId, 'document.shared', id, r);
-    return r;
+    if (r.shared) await audit(userId, 'document.shared', id, { shared: r.shared });
+    if (r.shared && r.kind === 'order') await notifier.orderShared(await documents.answerRequests(r.orgId, r.fingerprint));
+    return { shared: r.shared };
+  });
+
+  /** A custodian asks the authority behind a pending warrant to share its signed order. */
+  app.post('/warrants/:id/order-request', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req) => {
+    const userId = await requireUser(req);
+    const { id } = z.object({ id: z.coerce.number().int().positive() }).parse(req.params);
+    const r = await documents.requestOrder(userId, id);
+    if (r.told.length) {
+      await audit(userId, 'order.requested', r.authorityOrgId, { warrant: id, custodianOrgId: r.custodianOrgId, told: r.told.length });
+      await notifier.orderRequested(r);
+    }
+    return { requestedAt: r.requestedAt, authority: r.authority, told: r.told.length, again: !r.told.length };
+  });
+
+  app.get('/warrants/:id/order-requests', async (req) => {
+    const userId = await requireUser(req);
+    const { id } = z.object({ id: z.coerce.number().int().positive() }).parse(req.params);
+    return documents.orderRequests(userId, id);
   });
 
   app.delete('/documents/:id', async (req) => {

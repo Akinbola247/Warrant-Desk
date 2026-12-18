@@ -143,7 +143,7 @@ export default function Docs() {
         <Steps items={[
           ['Create your organization’s account and switch on your node', 'The node keeps your key share. It has to stay online.'],
           ['Take your seat', 'Warrant Desk gives out the first three seats. After that, a change takes a vote by the custodians.'],
-          ['Read the signed order', 'Open it on the warrant’s page. It opens only if it is exactly the file the warrant was filed with.'],
+          ['Read the signed order', 'Open it on the warrant’s page. It opens only if it is exactly the file the warrant was filed with. If you cannot open it, ask the authority to share it from the same page: they are emailed, and you are emailed when it is shared.'],
           ['Vote', 'Approve or refuse. A refusal needs a note. Your vote and note are public and final.'],
         ]} />
         <p>You also vote on which authorities may file, on the rules for each country, and on who holds a seat. Rule changes have {wait(delays?.scopeChange)}, and seat changes {wait(delays?.custodianChange)}.</p>
