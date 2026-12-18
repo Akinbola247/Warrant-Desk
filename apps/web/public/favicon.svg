@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Warrant Desk">
   <!-- The sealed record (left), the door just ajar (right, in shade), and the light between: one narrow, accountable opening. -->
-  <path fill="#FF4B1A" d="M8 0h11v32H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8Z"/>
-  <path fill="#FFF4E8" d="M19 0h3.5v32H19z"/>
-  <path fill="#FF2D6A" d="M22.5 0H24a8 8 0 0 1 8 8v16a8 8 0 0 1-8 8h-1.5z"/>
+  <path fill="#0F766E" d="M8 0h11v32H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8Z"/>
+  <path fill="#5EEAD4" d="M19 0h3.5v32H19z"/>
+  <path fill="#115E59" d="M22.5 0H24a8 8 0 0 1 8 8v16a8 8 0 0 1-8 8h-1.5z"/>
 </svg>
