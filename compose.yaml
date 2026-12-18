@@ -1,0 +1,25 @@
+# Services for running all of Warrant Desk on one machine (scripts/local.sh):
+# Postgres for the API, and Mailpit, which receives every email the API sends
+# (sign-up codes, invitations, notices) and shows it at http://localhost:8025.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: wd
+      POSTGRES_DB: warrant_desk
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "wd"]
+      interval: 2s
+      retries: 30
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+volumes:
+  pgdata:

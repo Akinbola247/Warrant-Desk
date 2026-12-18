@@ -12,3 +12,4 @@ tools/bin
 apps/node/data/
 .council
 ai-design-kit.pdf
+.local

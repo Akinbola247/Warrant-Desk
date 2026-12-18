@@ -11,3 +11,4 @@ tools
 **/.env.*
 !**/.env.example
 apps/node/data
+.local

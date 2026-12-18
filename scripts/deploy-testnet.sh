@@ -14,7 +14,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-STELLAR=${STELLAR:-/usr/local/bin/stellar}
+STELLAR=${STELLAR:-$(command -v stellar || echo stellar)}
 NET=testnet
 DEPLOYMENT=${DEPLOYMENT:-testnet}
 case "$DEPLOYMENT" in
@@ -24,6 +24,9 @@ case "$DEPLOYMENT" in
 esac
 OUT=deployments/$DEPLOYMENT.json
 WASM=contracts/target/wasm32v1-none/release
+# Built contracts are kept in contracts/wasm, so deploying needs no Rust.
+# With Rust and the wasm32v1-none target installed, they are rebuilt first.
+PREBUILT=contracts/wasm
 VKS=circuits/oz/vks
 USDC=CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA   # Circle testnet USDC (SAC)
 AUDITOR_ID=1
@@ -55,8 +58,15 @@ deploy() { # alias wasm -- args...
   "$STELLAR" contract deploy --network $NET --source $P-admin --alias "$alias" --wasm "$WASM/$wasm.wasm" "$@" | tail -1
 }
 
-echo "Building contracts"
-(cd contracts && PATH="$HOME/.cargo/bin:$PATH" "$STELLAR" contract build >/dev/null)
+if [ -z "${PREBUILT_ONLY:-}" ] && PATH="$HOME/.cargo/bin:$PATH" command -v cargo >/dev/null 2>&1 \
+  && PATH="$HOME/.cargo/bin:$PATH" rustup target list --installed 2>/dev/null | grep -q wasm32v1-none; then
+  echo "Building contracts"
+  (cd contracts && PATH="$HOME/.cargo/bin:$PATH" "$STELLAR" contract build >/dev/null)
+  mkdir -p "$PREBUILT" && cp "$WASM"/wd_*.wasm "$PREBUILT"/
+else
+  echo "Using the built contracts in $PREBUILT (install Rust with the wasm32v1-none target to rebuild them)"
+fi
+WASM=$PREBUILT
 
 echo "Deploying verifier"
 VERIFIER=$(deploy wd-verifier wd_verifier -- \
@@ -98,6 +108,8 @@ FACTORY=$(deploy wd-account-factory wd_account_factory -- --account_wasm "$ACCOU
 NODES=$(python3 -c "import json
 try: print(json.dumps(json.load(open('$OUT')).get('nodes') or []))
 except Exception: print('[]')")
+# A fresh set has a new council: nodes prepared for the old one are not carried over.
+[ -n "${FRESH:-}" ] && NODES='[]'
 START=$(python3 -c "import json,sys
 try: print(json.load(open('$OUT')).get('startLedger') or '')
 except Exception: print('')")

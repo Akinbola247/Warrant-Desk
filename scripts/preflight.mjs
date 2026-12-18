@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Checks that a Warrant Desk stack is ready for an end-to-end run, and changes nothing.
 //
-//   node scripts/preflight.mjs                    # local: API :8080, web :5179
+//   node scripts/preflight.mjs                    # local: API :8080, web :5179 (scripts/local.sh status)
 //   API=https://warrant-desk.fly.dev/api WEB=https://warrant-desk.fly.dev DEPLOYMENT=production node scripts/preflight.mjs
 //
 // It reads only public endpoints (API health, the public council and
@@ -36,7 +36,7 @@ try {
   const lag = (Date.now() - Date.parse(health.archive?.updated_at ?? 0)) / 1000;
   line(lag < 300 ? 'ok' : 'fail', 'Archive indexer', `ledger ${health.archive?.ledger}, updated ${Math.round(lag)}s ago`);
   const i = health.integrations ?? {};
-  line(i.identityVerification ? 'ok' : 'fail', 'Identity verification (Self)', i.identityVerification ? 'configured' : 'SELF_API_KEY and SELF_FLOW_ID are needed: nobody new can verify');
+  line('ok', 'Identity verification', i.identityVerification ? 'Self' : 'by the compliance desk (Self is not configured): people ask in the web app, and operator staff approve them');
   line(i.email ? 'ok' : 'warn', 'Email', i.email ? 'configured' : 'invitations work by link only; no codes or notices by email');
   line(i.kycSigner ? 'ok' : 'fail', 'KYC signer', i.kycSigner ? 'configured' : 'KYC_SERVICE_SECRET missing');
   line(i.operatorSigner ? 'ok' : 'warn', 'Operator signer', i.operatorSigner ? 'configured' : 'OPERATOR_SECRET missing: no proposals');

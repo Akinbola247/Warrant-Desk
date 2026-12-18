@@ -17,7 +17,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 DIR="$ROOT/.council"
-STELLAR=${STELLAR:-/usr/local/bin/stellar}
+STELLAR=${STELLAR:-$(command -v stellar || echo stellar)}
 PORT_BASE=8090
 mkdir -p "$DIR" && chmod 700 "$DIR"
 
@@ -80,7 +80,7 @@ start() {
       cd apps/node
       SEAT=$s NODE_SECRET=$("$STELLAR" keys secret "wd-node-$s") STATE_KEY=$(cat "$DIR/node-$s.state-key") \
       DATA_DIR="$DIR/node-$s" PEERS=$(peers_for $s) PORT=$((PORT_BASE + s)) \
-      nohup npx tsx src/main.ts >> "$DIR/node-$s.log" 2>&1 &
+      nohup npx tsx src/main.ts >> "$DIR/node-$s.log" 2>&1 < /dev/null &
       echo $! > "$DIR/node-$s.pid"
     )
     echo "seat $s started on $(url $s), log .council/node-$s.log"
