@@ -9,8 +9,6 @@ Warrant Desk is a compliance operator for confidential USDC on Stellar. People a
 
 It is built on the OpenZeppelin confidential token (`stellar-confidential` v0.8.0) and OpenZeppelin smart accounts (`stellar-accounts` v0.8.0). It runs on Stellar testnet today.
 
-**Watch it:** [a narrated walkthrough, about 6 minutes](docs/warrant-desk-walkthrough.mp4), that introduces the four roles and then follows the whole flow on one machine: the operator, the council's shared key, an authority accredited, a holder paying privately, a warrant approved and opened, and an account blocked. It was recorded in a browser against Stellar testnet, using `scripts/local.sh demo`. The voice is synthesised, and it has subtitles and light background music; waits for the network are cut and long steps are sped up.
-
 **Try it:** the live site is [warrant-desk.fly.dev](https://warrant-desk.fly.dev), with three custodian nodes running. To play every role yourself (operator, custodians, an authority and account holders), run the whole system on your own machine with one script: see [Run it yourself](#run-it-yourself).
 
 ## Proof on Stellar
@@ -632,7 +630,6 @@ scripts/              local.sh (run everything), deploy-testnet.sh, council-loca
 deployments/          testnet.json and production.json: addresses, roles, start ledger, nodes
 compose.yaml          Postgres and the mail catcher, for scripts/local.sh
 tools/bin/            pinned nargo and bb (git-ignored, project-local)
-docs/                 the walkthrough video
 ```
 
 ---
