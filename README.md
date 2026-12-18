@@ -11,6 +11,30 @@ It is built on the OpenZeppelin confidential token (`stellar-confidential` v0.8.
 
 **Try it:** the live site is [warrant-desk.fly.dev](https://warrant-desk.fly.dev), with three custodian nodes running. To play every role yourself (operator, custodians, an authority and account holders), run the whole system on your own machine with one script: see [Run it yourself](#run-it-yourself).
 
+## Proof on Stellar
+
+Each step below happened on the live deployment and can be checked on stellar.expert. The contract addresses are in [Live deployment](#live-deployment).
+
+| What happened | When (2026) | Transaction |
+|---|---|---|
+| Three custodians take their seats | 16 Dec | [cc303dbf…](https://stellar.expert/explorer/testnet/tx/cc303dbf2fbe3a1c09d67cf435334ffe27999aa0c7bba21b23050db774eee776) |
+| Their nodes post key shares and the council's auditor key is registered: the council is active | 16 Dec | [c4de6575…](https://stellar.expert/explorer/testnet/tx/c4de6575689f7d6756ba82bbea36ec890817f2171e01afd8d8bb0e3d48eb9cdf) |
+| A holder opens a confidential balance (register proof verified on-chain) | 16 Dec | [dbb36282…](https://stellar.expert/explorer/testnet/tx/dbb362824728f4af60d12881679fcfebee239165fbb006295392e6454254983f) |
+| Public USDC moves into the confidential balance | 16 Dec | [3882f504…](https://stellar.expert/explorer/testnet/tx/3882f50451e6609ec77d8bf09fc97a254831f10490e06d23bb2621a06296bddf) |
+| A confidential payment: the amount is a commitment, not a number | 17 Dec | [611dce15…](https://stellar.expert/explorer/testnet/tx/611dce15c1e99e8b84bb858e42598ddacb432e3ede195e3ff3fe86c9bb2e75a6) |
+| The operator proposes an authority to the custodians | 17 Dec | [4b860242…](https://stellar.expert/explorer/testnet/tx/4b860242c257d0e331947afcb613b130ad602261dc65fdce1fedb991ffe239a1) |
+| Two custodians approve and the authority is accredited | 17 Dec | [eab2d1fc…](https://stellar.expert/explorer/testnet/tx/eab2d1fc1eb895f208a31c141d3e88d23588523c0f656bdfee26f9952b590192) |
+| The council, its key shares and the authority are carried over to a new registry | 18 Dec | [383863ed…](https://stellar.expert/explorer/testnet/tx/383863ed8445b3af361e5d16038ed38ad4fe9f3f57081fa074c069337ae4bf1f) |
+| Warrant #1 is filed about one account and one period | 18 Dec | [fd1ed557…](https://stellar.expert/explorer/testnet/tx/fd1ed5574e1ecc1d55a97229045313918644f54326956ad65ee19b1c778baf7e) |
+| The first custodian approves, with a public note | 18 Dec | [51c3267f…](https://stellar.expert/explorer/testnet/tx/51c3267f56d766f9dcaaa4549da463e8b55c874fabd2f68f4883784867169866) |
+| The second custodian approves: the warrant is approved | 18 Dec | [c607695f…](https://stellar.expert/explorer/testnet/tx/c607695f4af9a672b6db52724c43eb46db7ab51744d4395034fdfbc9456a9bf6) |
+| Two nodes attest their part of the disclosure, and the warrant is disclosed | 18 Dec | [45e7ab61…](https://stellar.expert/explorer/testnet/tx/45e7ab611b09086eb3ab368b585038a2176e5ef0b36f8f6f119d9240a6c67d64) |
+| Seven more authorities are accredited by custodian vote | 18 Dec | [e148ad20…](https://stellar.expert/explorer/testnet/tx/e148ad205b1c1df1349051cbfb5b7cf487d08e763ac04a1d533c417adff73867) |
+
+Not on the live deployment yet: blocking an account, an authority's request to block, and a warrant refused because the account is verified in another country. All three run in the [local run-through](#7-a-warrant-end-to-end) and are covered by tests.
+
+> **What the proofs do not guarantee yet.** The confidential token's proofs are UltraHonk proofs in the non-zero-knowledge flavour, because that is the only flavour Soroban's verifier accepts today. Stellar's documentation says: "The current verifier accepts only non-zero-knowledge UltraHonk proofs, so OpenZeppelin does not guarantee that proofs keep balances and amounts private" ([Stellar privacy docs](https://developers.stellar.org/docs/build/apps/privacy); [OpenZeppelin's notes](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/packages/confidential/README.md)). Amounts and balances are encrypted on-chain, but a proof may still leak something about them. Nethermind is building the zero-knowledge verifier; OpenZeppelin says adopting it changes the proving recipe and the verifier dependency, not the circuits or the verification keys. Until then, this is a testnet system and should not hold real money.
+
 ## What it offers
 
 | | |
@@ -27,23 +51,58 @@ A legal name locks at a different moment for each kind of organization: a busine
 
 ---
 
+## Who it is for and who pays
+
+**The problem.** A stablecoin with public balances shows every salary, supplier payment and savings balance to anyone. A confidential token fixes that, but a regulated issuer or operator also has to answer lawful orders. The US GENIUS Act says "A permitted payment stablecoin issuer may issue payment stablecoins only if the issuer has the technological capability to comply, and will comply, with the terms of any lawful order" (Sec. 4(a)(6)(B)). It defines a lawful order as one that requires a person "to seize, freeze, burn, or prevent the transfer of payment stablecoins" (Sec. 2(16)(A)) ([enrolled text of S.1582](https://www.govinfo.gov/content/pkg/BILLS-119s1582enr/html/BILLS-119s1582enr.htm)). In OpenZeppelin's confidential token, whoever holds the auditor key can read every balance. Lawful access then depends on trusting whoever holds that one key. Warrant Desk keeps lawful access, but only for one account and one period. It needs two of three independent custodians to approve, and every step is on the public record.
+
+**Stellar asked for this.** In the write-up of SDF's developer meeting of 6 August 2026 ([developers.stellar.org](https://developers.stellar.org/meetings/2026/08/06)), these lines appear:
+
+- "scoped audit requests, monitoring, and selective-disclosure tooling … are wide-open design space." "Nobody is building that platform for you."
+- "OpenZeppelin is a tooling provider, not an operator." "Pick a jurisdiction and a use case and go be the operator": "sanction lists, allow/deny lists, compliance hooks."
+- "the auditor key should sit unused inside an MPC or TEE custody setup … and only answer scoped requests when a regulator compels one."
+- "Stellar RPC's default retention is seven days", and "recovery from seed requires a durable event archive."
+
+Warrant Desk is that operator. The auditor key is split 2-of-3 between custodians, and it answers only an approved warrant. The policy contract holds the verification records and a public deny list. The API keeps a public archive of every contract event, so holders can rebuild their balance after RPC has dropped those events.
+
+**Who uses it.** Each of these roles works end to end today, on testnet:
+
+| Party | What they get | Built today |
+|---|---|---|
+| People and businesses | A USDC balance and payments that the public cannot read. Businesses can pay staff without making pay public. A notice each time an authority opens their records | Wallet, payroll, documents, notices |
+| Authorities (tax offices, courts, regulators) | A defined way to obtain one account's records for one period, and to ask for an account to be blocked | Accreditation, warrants, sealed warrants, block requests |
+| Custodians | A seat on a council that approves or refuses each warrant, with every vote public | Custodian node, key generation, voting, resharing |
+| The operator | The tools to run all of it: identity checks, a deny list, the fee relayer and governance proposals | Operator console, compliance desk, restrictions, audit log |
+
+**Who pays. This part is proposed, not built.** Warrant Desk charges nothing today. The operator pays every network fee through its relayer, and about 470 XLM every 90 days in contract rent (see [Known limitations](#known-limitations)). A real operator could pay for this in these ways:
+
+- **Holders and businesses.** A fee where USDC enters or leaves the confidential balance, since those amounts are public anyway, and a monthly fee for business accounts that run payroll. Nothing in the contracts takes a fee today.
+- **Custodians.** The operator pays each seat a fee. A custodian's reason to refuse a bad warrant is its reputation, because every vote is on the public record. No payment to custodians exists today.
+- **Authorities.** We would not charge them per warrant, because that makes lawful access a product to sell. This is an open question.
+
+**What is not proven.** No real users: the live site's accounts are the team's own test accounts. The confidential token is a testnet release, and its proofs are not yet zero-knowledge (see [What the proofs do not guarantee yet](#proof-on-stellar)). No lawyer has reviewed the warrant rules. All three custodians on the live site are run by the team. Warrant Desk is an operator, not an issuer: Circle issues the USDC. Its deny list refuses transfers inside the confidential token; it does not freeze USDC itself.
+
+---
+
 ## Contents
 
-1. [What it offers](#what-it-offers)
-2. [Run it yourself](#run-it-yourself)
-3. [Parties](#parties)
-4. [System overview](#system-overview)
-5. [On-chain contracts](#on-chain-contracts)
-6. [Off-chain services](#off-chain-services)
-7. [Key flows](#key-flows)
-8. [Cryptography](#cryptography)
-9. [Trust model](#trust-model)
-10. [Known limitations](#known-limitations)
-11. [Repository layout](#repository-layout)
-12. [Development](#development)
-13. [Testnet deployment](#testnet-deployment)
-14. [Live deployment](#live-deployment)
-15. [Status](#status)
+1. [Proof on Stellar](#proof-on-stellar)
+2. [What it offers](#what-it-offers)
+3. [Who it is for and who pays](#who-it-is-for-and-who-pays)
+4. [Run it yourself](#run-it-yourself)
+5. [Parties](#parties)
+6. [System overview](#system-overview)
+7. [On-chain contracts](#on-chain-contracts)
+8. [Off-chain services](#off-chain-services)
+9. [Key flows](#key-flows)
+10. [Cryptography](#cryptography)
+11. [Trust model](#trust-model)
+12. [Known limitations](#known-limitations)
+13. [Repository layout](#repository-layout)
+14. [Development](#development)
+15. [Testnet deployment](#testnet-deployment)
+16. [Live deployment](#live-deployment)
+17. [Status](#status)
+18. [License](#license)
 
 ---
 
@@ -527,6 +586,7 @@ The independence rule requires at least two of three custodians to be independen
 
 ## Known limitations
 
+- **Proofs are not zero-knowledge yet.** Soroban's UltraHonk verifier accepts only the non-zero-knowledge flavour, so proofs are not guaranteed to hide balances and amounts. See [What the proofs do not guarantee yet](#proof-on-stellar). Addresses are public in any case: the token gives confidentiality, not anonymity.
 - **Incoming transfers reveal the sender's balance.** The token encrypts both sides of a transfer to the auditor under one ephemeral key. Disclosing a transfer the subject received therefore also opens the sender's balance after it. This comes from the OpenZeppelin token's auditor encryption.
 - **Resharing needs every holder online.** If one of the remaining holders is offline, resharing waits.
 - **Removing an officer from an organization's account.** Their passkey's rules come off the account, so they can no longer move anything. They keep the spending key they were given, so they can still read the balance. Cutting that off needs a new account, because the token has no key rotation.
@@ -700,4 +760,8 @@ Each node's state key is in `.council/production/` (gitignored). Back it up offl
 | API (auth, identity, accounts, relayer, archive, notices, documents, faucet) | Done; 65 tests, plus 10 that need a running local council. They include passkey sign-up, Self webhook signatures and one-document-one-account, the compliance desk's checks of people and businesses, account deployment, passkey-signed relayed calls on testnet, encrypted documents and their readers, authorities' requests to block an account, a legal name that locks after verification, a once-a-day testnet faucet, and one-origin serving |
 | Web app | Every party's screens, the confidential wallet, payroll and documents run on the API and the chain. Proofs are generated in the browser. Pages load on demand; the Stellar SDK, signing code and prover load only where they are used |
 | Run it yourself | `scripts/local.sh` sets up and runs every service from a fresh clone, with its own contracts, keys, database and mail catcher |
-| Live site | warrant-desk.fly.dev with three custodian nodes, an active council and one accredited authority. See [Live deployment](#live-deployment) |
+| Live site | warrant-desk.fly.dev with three custodian nodes, an active council and eight accredited authorities. See [Live deployment](#live-deployment) |
+
+## License
+
+MIT, see [LICENSE](LICENSE). The circuits in `circuits/oz` are vendored from OpenZeppelin's stellar-contracts v0.8.0 under their MIT license ([circuits/oz/LICENSE](circuits/oz/LICENSE)).

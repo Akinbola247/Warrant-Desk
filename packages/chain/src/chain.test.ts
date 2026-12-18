@@ -12,9 +12,12 @@ describe('testnet', () => {
     expect(limits.basic_monthly).toBe(10_000_000_000n);
   }, 60_000);
 
-  it('decodes the registry deployment events', async () => {
+  it('decodes the registry deployment events', async (ctx) => {
     const server = rpcServer(d);
     const { oldestLedger } = await server.getHealth();
+    // RPC keeps about seven days of events; once the deployment is older,
+    // its setup events are gone and there is nothing to decode.
+    if (d.startLedger < oldestLedger) ctx.skip();
     const events: ChainEvent[] = [];
     for await (const page of scanEvents(server, [d.contracts.registry], { startLedger: oldestLedger })) events.push(...page.events);
     const profile = events.find((e) => e.name === 'profile_set');
