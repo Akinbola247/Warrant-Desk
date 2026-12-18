@@ -166,6 +166,7 @@ scripts/council-local.sh seat --owner operator@example.org --country GB \
 2. As two custodians, open the warrant under **Reviews**. Read the order, which your browser checks against the hash on Stellar, and approve it.
 3. About three minutes after the period ends, as the authority, open the warrant and choose **Open records**. Your browser asks two nodes for their parts, checks every proof and every amount against the chain, and shows the payments. You can download them as a CSV.
 4. As the holder, **Record requests** shows who looked, when and under which warrant. Everyone can see the filing, the votes and the disclosure on the public log.
+5. If money is at risk, as the authority, open the warrant and choose **Ask Warrant Desk to block it**, with a reason for the public record. As the operator, **Restrictions → Requests → Block the account**, or decline with an answer. The holder and the authority are emailed (see http://localhost:8025), and the holder can no longer send, receive or withdraw. **Restrictions → Unblock** lifts it.
 
 #### Your own Postgres
 
