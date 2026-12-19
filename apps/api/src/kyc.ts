@@ -251,10 +251,11 @@ export class Kyc {
 
   // ------------------------------------------------------------ businesses (compliance desk)
 
-  /** An owner or admin, verified themselves, submits the business for review. */
+  /**
+   * An owner or admin submits the business for review. Whether they verified
+   * their own identity is shown to the compliance desk; it is not required.
+   */
   async submitBusiness(orgId: string, userId: string, d: BusinessDetails): Promise<void> {
-    const me = (await this.db.query(`select status from verifications where external_user_id = $1`, [`user-${userId}`])).rows[0];
-    if (me?.status !== 'approved') throw new KycError(409, 'verify your own identity first: the person submitting a business must be verified');
     const org = (await this.db.query('select kind from organizations where id = $1', [orgId])).rows[0];
     if (org?.kind !== 'business') throw new KycError(400, 'only businesses are verified this way');
     const r = await this.db.query(
@@ -274,7 +275,9 @@ export class Kyc {
     return (
       await this.db.query(
         `select v.org_id, o.legal_name, o.country, v.business, v.updated_at as submitted_at,
-                u.name as submitted_by_name, u.email as submitted_by_email, uv.country as submitter_country
+                u.name as submitted_by_name, u.email as submitted_by_email,
+                coalesce(uv.status = 'approved', false) as submitter_verified,
+                case when uv.status = 'approved' then uv.country end as submitter_country
          from verifications v
          join organizations o on o.id = v.org_id
          left join users u on u.id = v.submitted_by

@@ -316,8 +316,14 @@ export default function Payroll() {
           : !ctx.account ? <CreateAccount ctx={ctx} />
             : !live ? <Note tone="info" title="The account is being created">This usually takes under a minute.</Note>
               : !ctx.canSign ? <Empty icon="lock" title="You can’t run payroll for this business" action={<Btn to={`${base}?tab=signing`}>See who can</Btn>}>{ctx.org.role === 'member' ? 'Members can look but not pay. An owner or admin can change this.' : 'You need signing access first. The person who created the account gives it.'}</Empty>
-                : status !== 'approved' ? <Empty icon="doc" title="Payroll opens once the business is verified" action={ctx.isAdmin && <Btn kind="pri" to={`${base}?tab=verify`}>{status === 'pending' ? 'See where it stands' : 'Finish business verification'}</Btn>}>{status === 'pending' ? 'Warrant Desk is checking the registration details now.' : 'Warrant Desk checks the registration details first.'} Single payments from Money already work.</Empty>
-                  : <Run key={ctx.account.address} ctx={ctx} account={ctx.account} />}
+                : <>
+                  {status !== 'approved' && ctx.isAdmin && (
+                    <Note tone="info" title="This business is not verified yet" action={<Btn sm to={`${base}?tab=verify`}>{status === 'pending' ? 'See where it stands' : 'Verify it'}</Btn>}>
+                      Payroll works either way. Verifying only removes the monthly limit on moving money into and out of the business’s private balance.
+                    </Note>
+                  )}
+                  <Run key={ctx.account.address} ctx={ctx} account={ctx.account} />
+                </>}
     </>
   );
 }

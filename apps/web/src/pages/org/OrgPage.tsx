@@ -67,20 +67,18 @@ function Details({ ctx, d }: { ctx: OrgContext; d: OrgDetail }) {
 
 function Verification({ ctx, d }: { ctx: OrgContext; d: OrgDetail }) {
   const v = d.verification;
-  const me = ctx.me.verification.status === 'approved';
   const b = v.business;
   const facts = b && <><KV rows={[['Registration number', b.registrationNumber], ['Official register', b.registry], ['Registered address', b.address], b.website ? ['Website', b.website] : null, v.country ? ['Country', countryName(v.country)] : null, v.onchain_tx ? ['Recorded on Stellar', <>{v.onchain_at && `${date(v.onchain_at)}. `}<TxLink tx={v.onchain_tx} /></>] : null]} />{ctx.org.role !== 'member' && <Sec title="Papers you sent"><Papers kind="business" orgId={ctx.org.id} readers empty={<p>None. You sent the details only.</p>} /></Sec>}</>;
-  if (v.status === 'approved') return <><Note tone="ok" title={`${d.organization.legal_name} is verified`}>Payroll is open and there is no monthly limit on moving money in or out.</Note>{facts}</>;
+  if (v.status === 'approved') return <><Note tone="ok" title={`${d.organization.legal_name} is verified`}>There is no monthly limit on moving money in or out.</Note>{facts}</>;
   if (v.status === 'pending') return <><Note tone="info" title="Warrant Desk is checking your details">You don’t need to do anything. We will email you with the result.</Note>{facts}</>;
   if (v.status === 'rejected' || v.status === 'on_hold') return <><Note tone="warn" title="Warrant Desk could not verify this business">{v.reason ?? 'We will email you with the next step.'}</Note>{facts}</>;
   return (
     <>
       {v.status === 'retry' && <Note tone="warn" title="One correction is needed">{v.reason ? `Warrant Desk wrote: “${v.reason}”` : 'Check the details and send them again.'}</Note>}
-      <p>Needed for payroll, and it removes the monthly limit on moving money in and out. Approved authorities in the country it is registered in can then file warrants about its account.</p>
+      <p>Optional. It removes the monthly limit on moving money in and out. Approved authorities in the country it is registered in can then file warrants about its account.</p>
       {!ctx.isAdmin ? <Note title="An owner or admin sends the details">You can see the result here.</Note> : (
         <>
-          {!me && <Note tone="warn" title="Verify your own identity first" action={<Btn sm kind="pri" to="/verify">Verify</Btn>}>The person who sends the business details must be verified. It takes about 2 minutes.</Note>}
-          <BusinessForm orgId={ctx.org.id} initial={b} disabled={!me} />
+          <BusinessForm orgId={ctx.org.id} initial={b} />
         </>
       )}
     </>

@@ -47,7 +47,7 @@ export default function Verify() {
 
   return (
     <>
-      <Head title="Identity" sub={verified ? undefined : 'Optional for personal accounts. Required before your business can be verified.'} />
+      <Head title="Identity" sub={verified ? undefined : 'Optional. It removes the monthly limit on your personal account.'} />
       {v.status === 'pending' && (desk || v.by === 'desk') ? <Note tone="info" title="Waiting for Warrant Desk">A person at Warrant Desk will contact you to confirm who you are. You can leave this page. We will email you with the result.</Note>
         : checking || v.status === 'pending' ? <Note tone="info" title="We’re checking your proof">Usually under a minute. You can leave this page. We will email you.</Note>
         : verified ? <Note tone="ok" title="You’re verified">{tiers.verified ? `You can move up to ${tiers.verified} USDC in and out each month.` : 'There is no monthly limit on moving money in or out of your account.'}</Note>

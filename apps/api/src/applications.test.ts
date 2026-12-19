@@ -102,11 +102,10 @@ describe('a business', () => {
     expect(listed.some((o: { id: string }) => o.id === r.json().id)).toBe(true);
   });
 
-  it('stops at three that are not verified yet', async () => {
-    for (const x of ['Two Ltd', 'Three Ltd']) expect((await call(unverified, 'POST', '/orgs', { legalName: x, country: 'NG' })).statusCode).toBe(200);
-    const r = await call(unverified, 'POST', '/orgs', { legalName: 'Four Ltd', country: 'NG' });
-    expect(r.statusCode).toBe(409);
-    expect(r.json().error).toMatch(/not verified yet/);
+  it('does not wait for anyone to be verified', async () => {
+    for (const x of ['Two Ltd', 'Three Ltd', 'Four Ltd']) expect((await call(unverified, 'POST', '/orgs', { legalName: x, country: 'NG' })).statusCode).toBe(200);
+    const mine = (await call(unverified, 'GET', '/me')).json().organizations;
+    expect(mine.filter((o: { role: string }) => o.role === 'owner')).toHaveLength(4);
   });
 });
 
@@ -114,10 +113,10 @@ describe('an application', () => {
   let id: string;
   let orgId: string;
 
-  it('needs the applicant to be verified', async () => {
+  it('does not need the applicant to be verified', async () => {
     const r = await call(unverified, 'POST', '/applications', authorityBody);
-    expect(r.statusCode).toBe(403);
-    expect(r.json().error).toMatch(/verify your own identity/);
+    expect(r.statusCode).toBe(200);
+    expect((await call(unverified, 'POST', `/applications/${r.json().id}/withdraw`)).statusCode).toBe(200);
   });
 
   it('starts as a draft that only its applicant sees, held by an organization nobody is in', async () => {

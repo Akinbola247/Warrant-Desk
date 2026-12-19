@@ -119,7 +119,7 @@ function BusinessChecks() {
         <>
           {pending.length ? pending.map((r) => (
             <article className="prop" key={r.org_id}>
-              <div className="sec-h"><div><h3>{r.legal_name}</h3><p>Sent {ago(r.submitted_at)}{r.submitted_by_name && ` by ${r.submitted_by_name}`}, whose identity is verified{r.submitter_country && ` in ${theCountry(r.submitter_country)}`}</p></div><Tag tone="warn">To check</Tag></div>
+              <div className="sec-h"><div><h3>{r.legal_name}</h3><p>Sent {ago(r.submitted_at)}{r.submitted_by_name && ` by ${r.submitted_by_name}`}. {r.submitter_verified ? `Their identity is verified${r.submitter_country ? ` in ${theCountry(r.submitter_country)}` : ''}.` : 'They have not verified their own identity.'}</p></div><Tag tone="warn">To check</Tag></div>
               <KV rows={[['Registration number', r.business.registrationNumber], ['Register', r.business.registry], ['Address', r.business.address], r.business.website ? ['Website', <Lnk href={r.business.website}>{r.business.website}</Lnk>] : null, ['Country', countryName(r.country)], r.submitted_by_email ? ['Contact', r.submitted_by_email] : null]} />
               <h3>Papers they sent</h3>
               <Papers kind="business" orgId={r.org_id} empty={<p>None. If the register is not enough, send it back and ask for a certificate.</p>} />
@@ -129,7 +129,7 @@ function BusinessChecks() {
           )) : <Empty icon="checkc" title="No businesses to check">When a business sends its details they appear here.</Empty>}
           {ask?.approve && (
             <Dialog title={`Verify ${ask.r.legal_name}?`} onClose={() => setAsk(null)} busy={decide.busy} footer={<><Btn onClick={() => setAsk(null)} disabled={decide.busy}>Cancel</Btn><Btn kind="pri" busy={decide.busy} onClick={() => decide.run()}>Verify</Btn></>}>
-              <Checks items={[['ok', 'Payroll opens and its monthly limit goes away'], ['ok', 'Its legal name is locked'], ['warn', `Approved authorities in ${theCountry(ask.r.country)} can then file warrants about it`]]} />
+              <Checks items={[['ok', 'Its monthly limit goes away'], ['ok', 'Its legal name is locked'], ['warn', `Approved authorities in ${theCountry(ask.r.country)} can then file warrants about it`]]} />
               <ErrorNote error={decide.error} />
             </Dialog>
           )}

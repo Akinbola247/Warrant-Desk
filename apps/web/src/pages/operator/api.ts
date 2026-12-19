@@ -42,6 +42,7 @@ export interface BusinessReview {
   submitted_at: string;
   submitted_by_name: string | null;
   submitted_by_email: string | null;
+  submitter_verified: boolean;
   submitter_country: string | null;
 }
 

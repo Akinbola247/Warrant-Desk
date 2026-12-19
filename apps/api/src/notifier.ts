@@ -102,7 +102,7 @@ export class Notifier {
     const link = `${this.appOrigin}/home`;
     const title = approve ? `${org.legal_name} was verified` : `${org.legal_name} needs a correction`;
     const body = approve
-      ? `${org.legal_name} is verified. Payroll is open and there is no monthly limit.\n\nDetails: ${link}`
+      ? `${org.legal_name} is verified. There is no monthly limit on moving money in or out any more.\n\nDetails: ${link}`
       : `Please correct the business details and send them again. Note from Warrant Desk: ${note ?? 'Check that the details match the register.'}\n\nDetails: ${link}`;
     await this.deliver({
       people,

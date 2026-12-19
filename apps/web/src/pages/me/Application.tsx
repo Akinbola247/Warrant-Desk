@@ -97,7 +97,7 @@ function ApplicationForm({ a, me, initialKind }: { a?: MyApplication; me: Me; in
     toast(a!.status === 'correction' ? 'Sent again to Warrant Desk' : 'Sent to Warrant Desk');
   });
   const busy = save.busy || send.busy;
-  const canSend = Boolean(a) && !missing.length && papers.length > 0 && declared && verified;
+  const canSend = Boolean(a) && !missing.length && papers.length > 0 && declared;
 
   return (
     <>
@@ -106,7 +106,7 @@ function ApplicationForm({ a, me, initialKind }: { a?: MyApplication; me: Me; in
       {a?.status === 'correction' && (
         <Note tone="warn" title="Warrant Desk asks for one correction">“{a.message}” Change what is needed below, then send it again.</Note>
       )}
-      {!verified && <Note tone="warn" title="Verify your own identity first" action={<Btn sm kind="pri" to="/verify">Verify</Btn>}>Applying for an authority or a custodian needs it.</Note>}
+      {!verified && <Note tone="info" title="Verifying your own identity is optional" action={<Btn sm to="/verify">Verify</Btn>}>You can apply without it. Warrant Desk sees whether you did when it checks the application.</Note>}
 
       {!a && (
         <Options label="Kind of organization" value={kind} onChange={setKind} options={[
@@ -142,7 +142,7 @@ function ApplicationForm({ a, me, initialKind }: { a?: MyApplication; me: Me; in
 
         <section className="prop">
           <h3>You</h3>
-          <p className="fine"><b>{me.user.name}</b> {verified ? <Tag tone="ok">Identity verified</Tag> : <Tag tone="warn">Not verified yet</Tag>} You become the organization's owner.</p>
+          <p className="fine"><b>{me.user.name}</b> {verified ? <Tag tone="ok">Identity verified</Tag> : <Tag>Identity not verified</Tag>} You become the organization's owner.</p>
           <div className="two">
             <TextField label="Your position" value={position} max={120} onChange={setPosition} autoComplete="organization-title" />
             <TextField label="Work email" optional type="email" mode="email" help="At the organization's own domain, if it has one." value={workEmail} max={254} onChange={setWorkEmail} />
@@ -178,7 +178,7 @@ function ApplicationForm({ a, me, initialKind }: { a?: MyApplication; me: Me; in
       <ErrorNote error={save.error ?? send.error} />
       <div className="acts" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
         {a && <Btn kind="dng" onClick={() => setWithdrawing(true)} disabled={busy}>Withdraw</Btn>}
-        <Btn submit="application" busy={save.busy} disabled={busy || missing.length > 0 || (!a && !verified)}>{a ? 'Save' : 'Save and add papers'}</Btn>
+        <Btn submit="application" busy={save.busy} disabled={busy || missing.length > 0}>{a ? 'Save' : 'Save and add papers'}</Btn>
         {a && <Btn kind="pri" onClick={() => send.run()} busy={send.busy} disabled={busy || !canSend}>{a.status === 'correction' ? 'Send it again' : 'Send the application'}</Btn>}
       </div>
       {withdrawing && a && <Withdraw a={a} onClose={() => setWithdrawing(false)} />}

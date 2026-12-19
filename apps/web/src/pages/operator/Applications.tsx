@@ -42,7 +42,7 @@ export function ApplicationQueue({ operatorId }: { operatorId: string }) {
         ? <Table cols={['Organization', 'Kind', 'Applicant', 'Sent', 'Where it stands', '']} rows={list.map(row)} />
         : <Empty icon="inbox" title={show === 'sent' ? 'Nothing is waiting' : `None ${STATUS[show].staff.toLowerCase()}`}>Authorities and custodians apply from their own accounts. Businesses set themselves up and appear under All.</Empty>}
       <div className="two" style={{ marginTop: 24 }}>
-        <Note title="Businesses set themselves up">They appear under All as soon as they are created. Their details still come to Businesses to check before payroll opens or the monthly limit goes.</Note>
+        <Note title="Businesses set themselves up">They appear under All as soon as they are created. If they send their details, those come to Businesses to check, and verifying removes the monthly limit.</Note>
         <Note title="Inviting still works">Add an organization creates it and emails its owner an invitation, as before. Use it when you have already agreed with an organization off the platform.</Note>
       </div>
     </>
@@ -100,7 +100,7 @@ export default function ApplicationReview() {
             <Checks items={[
               id_.status === 'approved'
                 ? ['ok', 'Identity verified', `${id_.by === 'desk' ? 'By the compliance desk' : 'Through Self'}${id_.at ? ` on ${date(id_.at)}` : ''}${id_.country ? `, country ${countryName(id_.country)}` : ''}`]
-                : ['warn', 'Identity not verified', 'Their verification has lapsed or changed since they applied.'],
+                : ['todo', 'Identity not verified', 'Optional. Judge the application on its papers.'],
               a.workEmail
                 ? (a.applicant.emailMatchesSite ? ['ok', "Work email is at the website's domain"] : ['warn', "Work email is not at the website's domain", a.website ? 'Check that they work there.' : 'No website was given to compare.'])
                 : ['todo', 'No work email given'],

@@ -202,13 +202,19 @@ describe('businesses, through the compliance desk', () => {
     const kyc = new Kyc(db, cfg, { self: selfApi().client, writePolicy: async (_m, args) => (writes.push(args), 'tx-biz') });
     const details = { registrationNumber: 'PVT-2026-118', registry: 'Business Registration Service, Kenya', address: '12 Moi Avenue, Nairobi' };
 
-    await expect(kyc.submitBusiness(org, owner.user, details)).rejects.toThrow(/verify your own identity first/);
+    // Someone who has not verified themselves may send a business too; the desk is told.
+    const founder = await person('founder@brightwater.example');
+    const other = (await db.query(`insert into organizations (kind, legal_name, country) values ('business', 'Brightwater Ltd', 'KE') returning id`)).rows[0].id as string;
+    await kyc.submitBusiness(other, founder.user, details);
+    expect(await kyc.pendingBusinesses()).toEqual([expect.objectContaining({ org_id: other, submitter_verified: false, submitter_country: null })]);
+    await db.query('delete from verifications where org_id = $1', [other]);
+
     await kyc.start(owner.user);
     await kyc.handleWebhook(completed(`user-${owner.user}`));
 
     await kyc.submitBusiness(org, owner.user, details);
     await expect(kyc.submitBusiness(org, owner.user, details)).rejects.toThrow(/already verified or under review/);
-    expect(await kyc.pendingBusinesses()).toEqual([expect.objectContaining({ org_id: org, legal_name: 'Acme Payroll Ltd', submitter_country: 'GB' })]);
+    expect(await kyc.pendingBusinesses()).toEqual([expect.objectContaining({ org_id: org, legal_name: 'Acme Payroll Ltd', submitter_verified: true, submitter_country: 'GB' })]);
 
     await expect(kyc.reviewBusiness(org, desk.user, false)).rejects.toThrow(/must correct/);
     await kyc.reviewBusiness(org, desk.user, false, 'The registration number does not match the registry extract.');

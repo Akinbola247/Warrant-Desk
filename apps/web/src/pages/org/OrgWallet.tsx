@@ -16,22 +16,20 @@ import { CreateAccount } from './CreateAccount';
 function Setup({ ctx, detail, on, turnOn, onHide }: { ctx: OrgContext; detail: OrgDetail; on: boolean | null; turnOn?: () => void; onHide: () => void }) {
   const access = useAccess(ctx.org.id).data;
   const base = `/org/${ctx.org.id}`;
-  const me = ctx.me.verification.status === 'approved';
   const v = detail.verification;
   const done = v.status === 'approved';
   const signers = access?.members.filter((m) => m.creator || m.access).length ?? 0;
   const items = [
     { title: 'Create the business account', body: `An account on Stellar for ${ctx.org.legal_name}.`, done: ctx.account?.status === 'deployed', waiting: true },
     { title: 'Turn on private payments', body: 'Lets people pay the business, and lets it pay them.', done: on === true, waiting: !turnOn || on === null, action: on === false && turnOn && <Btn sm kind="pri" onClick={turnOn}>Turn on</Btn> },
-    { title: 'Verify your own identity', body: 'The person who sends the business details must be verified. About 2 minutes.', done: me || done, action: <Btn sm to="/verify">Verify</Btn> },
     {
       title: 'Send the business details', done, waiting: v.status === 'pending',
-      body: v.status === 'pending' ? 'Sent. Warrant Desk is checking them. We will email you.' : v.status === 'retry' ? 'One correction is needed. Open it to see what Warrant Desk wrote.' : 'Registration number, register and address. This opens payroll and removes the monthly limit.',
-      action: v.status !== 'pending' && <Btn sm kind={me ? 'pri' : 'sec'} to={`${base}?tab=verify`}>{v.status === 'retry' ? 'Correct it' : 'Add details'}</Btn>,
+      body: v.status === 'pending' ? 'Sent. Warrant Desk is checking them. We will email you.' : v.status === 'retry' ? 'One correction is needed. Open it to see what Warrant Desk wrote.' : 'Optional. Registration number, register and address. It removes the monthly limit on moving money in and out.',
+      action: v.status !== 'pending' && <Btn sm to={`${base}?tab=verify`}>{v.status === 'retry' ? 'Correct it' : 'Add details'}</Btn>,
     },
     { title: 'Choose who else can sign', body: 'Optional. Officers need signing access before they can pay or run payroll.', done: signers > 1, action: <Btn sm to={`${base}?tab=signing`}>Choose</Btn> },
   ];
-  return <SetupList items={items} onHide={on && done ? onHide : undefined} />;
+  return <SetupList items={items} onHide={on ? onHide : undefined} />;
 }
 
 function Money({ ctx, detail, account }: { ctx: OrgContext; detail: OrgDetail; account: AccountRow }) {
@@ -74,7 +72,7 @@ export default function OrgWallet() {
   const ctx = useOrgContext();
   const detail = useOrg(ctx?.org.id ?? '');
   if (!ctx) return <NotFound />;
-  const pay = ctx.canSign && ctx.org.kind === 'business' && detail.data?.verification.status === 'approved';
+  const pay = ctx.canSign && ctx.org.kind === 'business';
   return (
     <>
       <Head title="Money" sub={ctx.org.legal_name} actions={pay && <Btn icon="people" to={`/org/${ctx.org.id}/payroll`}>Run payroll</Btn>} />

@@ -1,12 +1,12 @@
 /**
  * Organizations joining Warrant Desk.
  *
- * A business sets itself up: whoever creates it owns it, and its details are
- * checked later, before payroll or larger amounts. An authority or a custodian
- * applies first. The applicant, whose own identity must be verified, fills in
- * who the organization is and attaches its papers, encrypted in their browser
+ * A business sets itself up: whoever creates it owns it. Verifying it later
+ * only lifts its monthly limit on moving money in and out. An authority or a
+ * custodian applies first. The applicant fills in who the organization is and attaches its papers, encrypted in their browser
  * to Warrant Desk's staff. Staff approve it, ask for one correction at a time,
- * or decline it. Approving makes the applicant the organization's owner; an
+ * or decline it. Whether the applicant verified their own identity is shown
+ * to staff as information; it is not required. Approving makes the applicant the organization's owner; an
  * authority then goes to the custodians as before, a custodian to a seat.
  *
  * Until approved, the organization exists in status 'applied' with nobody in
@@ -49,8 +49,6 @@ export const EDITABLE: ApplicationStatus[] = ['draft', 'correction'];
 const OPEN: ApplicationStatus[] = ['draft', 'sent', 'correction'];
 /** Open applications one person may have at once. */
 export const MAX_OPEN = 3;
-/** Businesses one person may own before any of them is verified. */
-export const MAX_UNVERIFIED_BUSINESSES = 3;
 
 interface Row {
   id: string;
@@ -107,18 +105,6 @@ export class Applications {
   /** A business set up by the person creating it, who becomes its owner. */
   async createBusiness(userId: string, body: { legalName: string; country: string }): Promise<{ id: string }> {
     const id = await inTx(this.db, async (tx) => {
-      await tx.query('select pg_advisory_xact_lock(hashtext($1))', [`business:${userId}`]);
-      const waiting = (
-        await tx.query(
-          `select count(*)::int as n from memberships m join organizations o on o.id = m.org_id
-           where m.user_id = $1 and m.role = 'owner' and o.kind = 'business'
-             and not exists (select 1 from verifications v where v.org_id = o.id and v.status = 'approved')`,
-          [userId],
-        )
-      ).rows[0].n as number;
-      if (waiting >= MAX_UNVERIFIED_BUSINESSES) {
-        throw new ApplicationError(409, `you already own ${waiting} businesses that are not verified yet. Send the details of one of them first`);
-      }
       const org = (
         await tx.query(`insert into organizations (kind, legal_name, country) values ('business', $1, $2) returning id`, [body.legalName, body.country])
       ).rows[0].id as string;
@@ -130,10 +116,6 @@ export class Applications {
   }
 
   // ------------------------------------------------------------ the applicant
-
-  private async verified(userId: string): Promise<boolean> {
-    return (await this.kyc.status({ userId })).status === 'approved';
-  }
 
   private async own(userId: string, id: string): Promise<Row> {
     const r = (await this.db.query('select * from applications where id = $1 and user_id = $2', [id, userId])).rows[0] as Row | undefined;
@@ -169,7 +151,6 @@ export class Applications {
   /** Starts an application as a draft, so that papers can be attached before it is sent. */
   async create(userId: string, body: ApplicationBody): Promise<{ id: string; orgId: string }> {
     this.check(body);
-    if (!(await this.verified(userId))) throw new ApplicationError(403, 'verify your own identity first. Applying for an authority or a custodian needs it');
     const out = await inTx(this.db, async (tx) => {
       await tx.query('select pg_advisory_xact_lock(hashtext($1))', [`application:${userId}`]);
       const open = (await tx.query('select count(*)::int as n from applications where user_id = $1 and status = any($2)', [userId, OPEN])).rows[0].n as number;
@@ -226,7 +207,6 @@ export class Applications {
   async send(userId: string, id: string): Promise<void> {
     const a = await this.own(userId, id);
     if (!EDITABLE.includes(a.status)) throw new ApplicationError(409, 'this application has already been sent');
-    if (!(await this.verified(userId))) throw new ApplicationError(403, 'verify your own identity first. Applying for an authority or a custodian needs it');
     if (!(await this.papers(a.org_id, a.kind))) throw new ApplicationError(400, 'add at least one paper that shows who the organization is');
     await this.db.query(`update applications set status = 'sent', sent_at = coalesce(sent_at, now()), updated_at = now() where id = $1`, [id]);
     await this.event(id, userId, 'sent');
