@@ -15,6 +15,8 @@ import { NotFound } from '../../ui/shell';
 import { KIND_LABEL } from '../../ui/warrant';
 import { ROLE, roleName } from '../org/OrgPage';
 import { type BusinessReview, type OnChain, type OpOrg, type PersonReview, useBusinessReviews, useOpOrgs } from './api';
+import { ApplicationQueue } from './Applications';
+import { useApplicationQueue } from '../../lib/applications';
 
 type Kind = 'business' | 'authority' | 'custodian';
 const KIND_TEXT: Record<Kind, [string, string]> = {
@@ -206,7 +208,8 @@ export default function Organizations() {
   const kyb = reviews?.pending.length ?? 0;
   const desk = reviews?.personMethod === 'desk' || Boolean(reviews?.people.length);
   const [params, setParams] = useSearchParams();
-  const [tab, setTab] = useTab(['all', 'kyb', 'people'] as const, 'all');
+  const [tab, setTab] = useTab(['all', 'applications', 'kyb', 'people'] as const, 'all');
+  const waitingApps = useApplicationQueue().data?.counts.sent ?? 0;
   const [kind, setKind] = useState<'all' | Kind>('all');
   const [q, setQ] = useState('');
   const [inviting, setInviting] = useState<OpOrg | null>(null);
@@ -263,11 +266,11 @@ export default function Organizations() {
           const all = organizations.filter((o) => o.kind !== 'operator');
           const needle = q.trim().toLowerCase();
           const list = all.filter((o) => (kind === 'all' || o.kind === kind) && o.legal_name.toLowerCase().includes(needle));
-          if (!all.length) return <Empty icon="org" title="No organizations yet" action={<Btn kind="pri" onClick={() => setAdding(true)}>Add a custodian</Btn>}>Start with the three custodians. Nothing else works until their seats are filled.</Empty>;
+          if (!all.length && !waitingApps && tab !== 'applications') return <Empty icon="org" title="No organizations yet" action={<><Btn kind="pri" onClick={() => setAdding(true)}>Add a custodian</Btn><Btn onClick={() => setTab('applications')}>See applications</Btn></>}>Start with the three custodians. Nothing else works until their seats are filled. Custodians can also apply from their own accounts.</Empty>;
           return (
             <>
-              <Tabs value={tab} onChange={setTab} tabs={[['all', 'All', all.length], ['kyb', 'Businesses to check', kyb], ...(desk ? [['people', 'People to check', reviews?.people.length ?? 0] as ['people', string, number]] : [])]} />
-              {tab === 'kyb' ? <BusinessChecks /> : tab === 'people' && desk ? <PeopleChecks /> : (
+              <Tabs value={tab} onChange={setTab} tabs={[['all', 'All', all.length], ['applications', 'Applications', waitingApps], ['kyb', 'Businesses to check', kyb], ...(desk ? [['people', 'People to check', reviews?.people.length ?? 0] as ['people', string, number]] : [])]} />
+              {tab === 'applications' ? <ApplicationQueue operatorId={ctx.org.id} /> : tab === 'kyb' ? <BusinessChecks /> : tab === 'people' && desk ? <PeopleChecks /> : (
                 <>
                   <div className="filters">
                     <TextField label="Search" placeholder="Name" mode="search" value={q} onChange={setQ} />

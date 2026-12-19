@@ -180,7 +180,7 @@ export default function Landing() {
           <h2 className="rv">What brings you here?</h2>
           <div>
             <article className="rv"><h3>I want to send or hold money</h3><p>A personal account takes a name, an email and your device’s passkey.</p>{me ? <Btn to="/home">Open your account</Btn> : <Btn to="/signup">Create an account</Btn>}</article>
-            <article className="rv"><h3>I represent a business, authority or custodian</h3><p>Warrant Desk sets up your organization and emails you an invitation. Open the link in it to join.</p><a className="btn sec" href="#does"><span>See what you can do</span></a></article>
+            <article className="rv"><h3>I represent a business, authority or custodian</h3><p>Create your own account, then choose Add an organization. A business is set up straight away. An authority or a custodian applies, and Warrant Desk checks its papers first. Invited by Warrant Desk? Open the link in your email.</p><a className="btn sec" href="#does"><span>See what you can do</span></a></article>
             <article className="rv"><h3>I want to check who has asked for what</h3><p>Every warrant, vote and refusal is public. No account needed.</p><Btn to="/public/log">Open the public record</Btn></article>
           </div>
         </section>

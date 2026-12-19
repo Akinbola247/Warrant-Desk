@@ -5,6 +5,7 @@
 import { useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { useApplicationQueue } from './applications';
 import { type Me, type Membership, type OrgKind, api } from './client';
 import { unixDate } from './format';
 import { useCouncil, useMe, useNotices, useProposals, useWarrants } from './queries';
@@ -62,6 +63,7 @@ export function navFor(ws: Workspace, badges: Record<string, number> = {}): NavI
       { to: '/access', label: 'Record requests', icon: 'inbox', badge: badges.notices },
       { to: '/verify', label: 'Identity', icon: 'id' },
       { to: '/security', label: 'Passkeys', icon: 'finger' },
+      { to: '/organizations/new', label: 'Add an organization', icon: 'plus' },
     ];
   }
   const id = ws.org.id;
@@ -119,6 +121,8 @@ export function noticePath(n: { kind: string; title: string }, me: Me): string {
   const operator = org('operator');
   if (aboutMyRecords(n)) return '/access';
   if (n.kind.startsWith('identity_')) return '/verify';
+  if (n.kind === 'application_sent') return operator ? `/operator/${operator.id}/organizations?tab=applications` : '/home';
+  if (n.kind.startsWith('application_')) return '/organizations/new';
   if (n.kind.startsWith('business_')) {
     const b = me.organizations.find((o) => o.kind === 'business' && n.title.startsWith(o.legal_name)) ?? org('business');
     return b ? `/org/${b.id}?tab=verify` : '/home';
@@ -163,6 +167,7 @@ export function useAttention() {
     queryFn: () => api<{ pending: { org_id: string; legal_name: string }[]; people?: { user_id: string; name: string }[] }>('/operator/kyb'),
     refetchInterval: 30_000,
   });
+  const applications = useApplicationQueue(Boolean(operator));
 
   const work = useMemo(() => {
     const items: Attention[] = [];
@@ -225,6 +230,12 @@ export function useAttention() {
           bump('operator', pending.length);
           items.push({ id: 'kyb', org, tone: 'warn', icon: 'org', title: pending.length === 1 ? `${pending[0].legal_name} is waiting to be checked` : `${pending.length} businesses are waiting to be checked`, to: `/operator/${org.id}/organizations?tab=kyb`, cta: 'Review' });
         }
+        const applied = applications.data?.applications.filter((a) => a.status === 'sent') ?? [];
+        if (applied.length) {
+          bump('kyb', applied.length);
+          bump('operator', applied.length);
+          items.push({ id: 'applications', org, tone: 'warn', icon: 'org', title: applied.length === 1 ? `${applied[0].legalName} applied to join` : `${applied.length} organizations applied to join`, to: applied.length === 1 ? `/operator/${org.id}/applications/${applied[0].id}` : `/operator/${org.id}/organizations?tab=applications`, cta: 'Review' });
+        }
         const people = kyb.data?.people ?? [];
         if (people.length) {
           bump('kyb', people.length);
@@ -244,7 +255,7 @@ export function useAttention() {
       }
     }
     return { items, badges };
-  }, [me, warrants.data, council.data, proposals.data, notices.data, kyb.data]);
+  }, [me, warrants.data, council.data, proposals.data, notices.data, kyb.data, applications.data]);
 
   const sources = [notices, ...(custodian || authority ? [warrants] : []), ...(operator || custodian ? [council, proposals] : []), ...(operator ? [kyb] : [])];
   return {

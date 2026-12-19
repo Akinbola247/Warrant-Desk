@@ -114,6 +114,42 @@ export class Notifier {
     });
   }
 
+  /** Warrant Desk's staff hear about an application that was sent, or sent again. */
+  async applicationSent(a: { id: string; legalName: string; kind: 'authority' | 'custodian'; again: boolean }, at = new Date()): Promise<void> {
+    const op = (await this.db.query(`select id from organizations where kind = 'operator' limit 1`)).rows[0];
+    const link = op ? `${this.appOrigin}/operator/${op.id}/applications/${a.id}` : `${this.appOrigin}/home`;
+    await this.deliver({
+      people: await this.kindAdmins('operator'),
+      kind: 'application_sent',
+      title: `${a.again ? 'Corrected application' : 'New application'}: ${a.legalName}`,
+      body: `${a.legalName} ${a.again ? 'sent its corrected application' : 'applied to join'} as ${a.kind === 'authority' ? 'an authority' : 'a custodian'}. Review it: ${link}`,
+      dedupe: `application:${a.id}:sent:${at.getTime()}`,
+    });
+  }
+
+  /** The applicant hears what Warrant Desk decided. */
+  async applicationDecided(a: { id: string; userId: string; legalName: string; kind: 'authority' | 'custodian'; outcome: 'approve' | 'correct' | 'decline'; message: string | null }, at = new Date()): Promise<void> {
+    const person = (await this.db.query('select id, email from users where id = $1', [a.userId])).rows[0] as Person | undefined;
+    if (!person) return;
+    const link = `${this.appOrigin}/applications/${a.id}`;
+    const note = a.message ? `\n\nFrom Warrant Desk: ${a.message}` : '';
+    const next = a.kind === 'authority'
+      ? 'Next, create its account. Warrant Desk then asks the custodians to accredit it.'
+      : 'Next, create its account and switch on its node. Warrant Desk then offers it a seat on the council.';
+    const copy = {
+      approve: [`${a.legalName} was approved`, `${a.legalName} is now on Warrant Desk, and you are its owner. ${next}${note}\n\nDetails: ${link}`],
+      correct: [`${a.legalName}: one correction needed`, `Warrant Desk asks for a correction before it can decide.${note}\n\nCorrect it and send it again: ${link}`],
+      decline: [`${a.legalName} was not approved`, `Warrant Desk did not approve this application. Its papers have been deleted.${note}\n\nDetails: ${link}`],
+    }[a.outcome];
+    await this.deliver({
+      people: [person],
+      kind: `application_${a.outcome === 'approve' ? 'approved' : a.outcome === 'correct' ? 'returned' : 'declined'}`,
+      title: copy[0],
+      body: copy[1],
+      dedupe: `application:${a.id}:${a.outcome}:${at.getTime()}`,
+    });
+  }
+
   /**
    * Custodians hear about an order that was added after its warrant was
    * filed. One added while filing needs no second message.

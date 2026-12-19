@@ -1,6 +1,8 @@
 /**
  * Documents people attach: the signed order behind a warrant, a business's
- * registration papers and an authority's papers. Browsers encrypt them before
+ * registration papers, an authority's papers and a custodian's papers. An
+ * authority's or custodian's papers can come with its application, before
+ * anyone has joined it. Browsers encrypt them before
  * sending and share each file's key with the passkeys named here, so this
  * code decides who may fetch what but cannot open anything it stores.
  */
@@ -18,7 +20,7 @@ export class DocumentError extends Error {
   }
 }
 
-export const DOCUMENT_KINDS = ['order', 'business', 'authority'] as const;
+export const DOCUMENT_KINDS = ['order', 'business', 'authority', 'custodian'] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 
 const MB = 1024 * 1024;
@@ -117,14 +119,22 @@ export class Documents {
   /** Who a kind of document is for, besides whoever adds it. */
   private async audience(kind: DocumentKind): Promise<Group[]> {
     if (kind === 'order') return this.custodians();
-    if (kind === 'business') return this.desk();
+    if (kind === 'business' || kind === 'custodian') return this.desk();
     return [...(await this.desk()), ...(await this.custodians())];
   }
 
   private async org(id: string) {
-    const o = (await this.db.query(`select o.id, o.kind, o.legal_name, a.address from organizations o left join accounts a on a.org_id = o.id where o.id = $1`, [id])).rows[0];
+    const o = (await this.db.query(`select o.id, o.kind, o.legal_name, o.status, a.address from organizations o left join accounts a on a.org_id = o.id where o.id = $1`, [id])).rows[0];
     if (!o) throw new DocumentError(404, 'no such organization');
-    return o as { id: string; kind: string; legal_name: string; address: string | null };
+    return o as { id: string; kind: string; legal_name: string; status: string; address: string | null };
+  }
+
+  /** The application this person made for this organization, while it is not yet approved. */
+  private async application(userId: string, orgId: string): Promise<{ status: string } | undefined> {
+    return (await this.db.query(
+      `select a.status from applications a join organizations o on o.id = a.org_id where a.user_id = $1 and a.org_id = $2 and o.status = 'applied'`,
+      [userId, orgId],
+    )).rows[0];
   }
 
   private async isDesk(userId: string): Promise<boolean> {
@@ -134,7 +144,14 @@ export class Documents {
   /** Stops anyone who may not add this kind of document for this organization. */
   private async mayAdd(userId: string, kind: DocumentKind, orgId: string) {
     const org = await this.org(orgId);
-    if (org.kind !== (kind === 'business' ? 'business' : 'authority')) throw new DocumentError(400, 'that organization does not use this kind of document');
+    if (org.kind !== (kind === 'order' ? 'authority' : kind)) throw new DocumentError(400, 'that organization does not use this kind of document');
+    if (org.status === 'applied') {
+      // Before approval, only the applicant adds papers, and only while they may change the application.
+      const a = kind === 'authority' || kind === 'custodian' ? await this.application(userId, orgId) : undefined;
+      if (!a) throw new DocumentError(403, 'only the person applying for this organization can add its papers');
+      if (!['draft', 'correction'].includes(a.status)) throw new DocumentError(409, 'Warrant Desk is checking these papers. They can change only if it asks for a correction');
+      return org;
+    }
     const role = await this.role(userId, orgId);
     const allowed = kind === 'order' ? ACTING.includes(role ?? '') : kind === 'business' ? DESK.includes(role ?? '') : DESK.includes(role ?? '') || (await this.isDesk(userId));
     if (!allowed) throw new DocumentError(403, 'your role in this organization does not allow this');
@@ -145,7 +162,8 @@ export class Documents {
   private async maySee(userId: string, d: Pick<Row, 'kind' | 'org_id' | 'fingerprint'>): Promise<boolean> {
     if (ACTING.includes((await this.role(userId, d.org_id)) ?? '')) return true;
     if (d.kind !== 'order' && (await this.isDesk(userId))) return true;
-    if (d.kind === 'business') return false;
+    if ((d.kind === 'authority' || d.kind === 'custodian') && (await this.application(userId, d.org_id))) return true;
+    if (d.kind === 'business' || d.kind === 'custodian') return false;
     if (!(await this.custodians()).some((g) => g.people.some((p) => p.user_id === userId))) return false;
     // An authority's papers reach the custodians once Warrant Desk has put them forward.
     return d.kind === 'order' || (await this.putForward(d.org_id)).has(d.fingerprint);
@@ -304,11 +322,14 @@ export class Documents {
   private async keptBecause(userId: string, role: string | undefined, d: Row): Promise<string | undefined> {
     const admin = DESK.includes(role ?? '');
     if (d.uploaded_by !== userId && !admin) return 'only the person who added it, or an owner or admin, can remove a document';
+    const applying = await this.application(userId, d.org_id);
+    if (applying && !['draft', 'correction'].includes(applying.status)) return 'Warrant Desk is checking these papers. They can change only if it asks for a correction';
     if (d.kind === 'order') {
       const waiting = (await this.ordersOf((await this.org(d.org_id)).address, d.fingerprint)).some((w) => w.status === 'pending');
       return waiting ? 'custodians are still deciding on this order, so it has to stay' : undefined;
     }
     if (d.kind === 'business') return ['not_started', 'retry'].includes(await this.businessStatus(d.org_id)) ? undefined : 'the papers cannot change while they are being checked, or after';
+    if (d.kind === 'custodian') return undefined;
     return (await this.putForward(d.org_id)).has(d.fingerprint) ? 'custodians were asked to vote on this paper, so it has to stay' : undefined;
   }
 

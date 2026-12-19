@@ -12,6 +12,8 @@ const Verify = lazy(() => import('./pages/me/Verify'));
 const Access = lazy(() => import('./pages/me/Access'));
 const Security = lazy(() => import('./pages/me/Security'));
 const Faucet = lazy(() => import('./pages/me/Faucet'));
+const AddOrganization = lazy(() => import('./pages/me/AddOrganization'));
+const Application = lazy(() => import('./pages/me/Application'));
 const OrgWallet = lazy(() => import('./pages/org/OrgWallet'));
 const Payroll = lazy(() => import('./pages/org/Payroll'));
 const OrgPage = lazy(() => import('./pages/org/OrgPage'));
@@ -27,6 +29,7 @@ const Organizations = lazy(() => import('./pages/operator/Organizations'));
 const CouncilAdmin = lazy(() => import('./pages/operator/CouncilAdmin'));
 const Enforcement = lazy(() => import('./pages/operator/Enforcement'));
 const Audit = lazy(() => import('./pages/operator/Audit'));
+const ApplicationReview = lazy(() => import('./pages/operator/Applications'));
 const Docs = lazy(() => import('./pages/Docs'));
 const Log = lazy(() => import('./pages/public/Log'));
 const WarrantPage = lazy(() => import('./pages/public/WarrantPage'));
@@ -53,6 +56,9 @@ export default function App() {
           <Route path="/security" element={<Security />} />
           <Route path="/wallet" element={<Navigate to="/home" replace />} />
           <Route path="/faucet" element={<Faucet />} />
+          <Route path="/organizations/new" element={<AddOrganization />} />
+          <Route path="/applications/new" element={<Application />} />
+          <Route path="/applications/:id" element={<Application />} />
           <Route path="/org/:orgId/wallet" element={<OrgWallet />} />
           <Route path="/org/:orgId/faucet" element={<Faucet />} />
           <Route path="/org/:orgId/payroll" element={<Payroll />} />
@@ -69,6 +75,7 @@ export default function App() {
           <Route path="/operator/:orgId/council" element={<CouncilAdmin />} />
           <Route path="/operator/:orgId/enforcement" element={<Enforcement />} />
           <Route path="/operator/:orgId/audit" element={<Audit />} />
+          <Route path="/operator/:orgId/applications/:id" element={<ApplicationReview />} />
         </Route>
 
         <Route element={<PublicShell />}>

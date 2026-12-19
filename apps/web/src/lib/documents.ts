@@ -9,7 +9,7 @@ import { ApiError, type Me, api, apiBytes, heldPasskey, me as fetchMe, passkeyRo
 import { setUpReceiving, setUpReceivingAny } from './access';
 import { sha256Hex } from './format';
 
-export type DocumentKind = 'order' | 'business' | 'authority';
+export type DocumentKind = 'order' | 'business' | 'authority' | 'custodian';
 
 interface Box { credentialId: string; sealed: { epk: string; nonce: string; ciphertext: string } }
 interface SealingKey { credentialId: string; publicKey: string }

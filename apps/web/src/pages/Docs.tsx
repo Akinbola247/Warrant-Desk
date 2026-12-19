@@ -70,7 +70,7 @@ export default function Docs() {
         ]} />
         <p>Your passkey does everything: it signs you in, approves each payment, and opens your balance and documents.</p>
         <Note tone="warn" title="Warrant Desk cannot bring back a lost passkey">Keep it in your phone’s or computer’s password manager so that it follows you to a new device. If it lives on one device only and you lose that device, the account cannot be opened again.</Note>
-        <p>Businesses, authorities and custodians join by invitation. Open the link in the email on the device you will use.</p>
+        <p>To add an organization, choose Add an organization in the menu. A business is set up straight away, with you as its owner. An authority or a custodian applies: your own identity must be verified, you attach its papers, and Warrant Desk checks them before adding it to your account. If Warrant Desk invited you, open the link in the email on the device you will use.</p>
       </>
     ) },
     { id: 'money', title: 'Money and private payments', body: (

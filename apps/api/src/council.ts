@@ -55,7 +55,7 @@ const phase = await read<number>(cfg.chain, cfg.chain.contracts.registry, 'phase
 
 for (const c of specs) {
   console.log(`\nSeat ${c.seat}: ${c.name}`);
-  let org = (await db.query(`select id from organizations where kind = 'custodian' and legal_name = $1`, [c.name])).rows[0];
+  let org = (await db.query(`select id from organizations where kind = 'custodian' and legal_name = $1 and status <> 'applied'`, [c.name])).rows[0];
   org ??= (
     await db.query(`insert into organizations (kind, legal_name, country, status) values ('custodian', $1, $2, 'active') returning id`, [c.name, values.country])
   ).rows[0];

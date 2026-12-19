@@ -24,6 +24,7 @@ import { OperatorChain, OperatorError, type ProposalInput } from './operatorChai
 import { RegistryView } from './registryView.js';
 import { RelayError, Relayer, warrantDeskPolicy } from './relayer.js';
 import { APPROVAL_LEDGERS, ApprovalError, type ApprovalRow, Approvals } from './approvals.js';
+import { ApplicationError, Applications } from './applications.js';
 import { rewriteForWeb, serveWeb } from './web.js';
 
 export class HttpError extends Error {
@@ -102,7 +103,7 @@ export async function buildServer(s: Services) {
       if (err.cause) req.log.warn(err.cause);
       return reply.status(err.status).send({ error: err.message, code: err.code });
     }
-    if (err instanceof FaucetError || err instanceof ApprovalError) return reply.status(err.status).send({ error: err.message });
+    if (err instanceof FaucetError || err instanceof ApprovalError || err instanceof ApplicationError) return reply.status(err.status).send({ error: err.message });
     if (err instanceof HttpError || err instanceof AuthError) {
       return reply.status(err instanceof HttpError ? err.status : err.status).send({ error: err.message });
     }
@@ -196,7 +197,7 @@ export async function buildServer(s: Services) {
     if (!r.rowCount) throw new HttpError(403, 'only Warrant Desk staff can do this');
   };
 
-  const audit = (actor: string | null, action: string, target: string | null, detail: object = {}) =>
+  const audit = (actor: string | null, action: string, target: string | null, detail: object = {}): Promise<unknown> =>
     db.query('insert into audit_log (actor_user_id, action, target, detail) values ($1,$2,$3,$4)', [
       actor,
       action,
@@ -979,6 +980,79 @@ export async function buildServer(s: Services) {
     return { ok: true };
   });
 
+  // ------------------------------------------------------------ joining: businesses and applications
+
+  const applications = new Applications(db, kyc, notifier, audit);
+  const applicationParam = z.object({ id: z.string().uuid() });
+  const optional = (max: number) => z.string().trim().max(max).optional().transform((v) => v || undefined);
+  const applicationBody = z.object({
+    kind: z.enum(['authority', 'custodian']),
+    legalName: name,
+    country,
+    authorityKind: z.enum(['tax_authority', 'financial_regulator', 'court', 'law_enforcement']).optional(),
+    registrationNumber: optional(64),
+    website: optional(200).refine((v) => !v || /^https?:\/\/[^\s/]+\.[^\s]+$/i.test(v), 'a web address starting with https://'),
+    independent: z.boolean().optional(),
+    independenceNote: optional(2000),
+    position: z.string().trim().min(2).max(120),
+    workEmail: z.union([email, z.literal('')]).optional().transform((v) => v || undefined),
+  });
+
+  /** Anyone signed in sets up a business and owns it. Its details are checked later, before payroll. */
+  app.post('/orgs', { config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (req) => {
+    const userId = await requireUser(req);
+    const body = z.object({ legalName: name, country }).parse(req.body);
+    return applications.createBusiness(userId, body);
+  });
+
+  app.get('/me/applications', async (req) => applications.mine(await requireUser(req)));
+
+  app.post('/applications', { config: { rateLimit: { max: 30, timeWindow: '1 hour' } } }, async (req) => {
+    const userId = await requireUser(req);
+    return applications.create(userId, applicationBody.parse(req.body));
+  });
+
+  app.get('/applications/:id', async (req) => {
+    const userId = await requireUser(req);
+    return applications.get(userId, applicationParam.parse(req.params).id);
+  });
+
+  app.put('/applications/:id', async (req) => {
+    const userId = await requireUser(req);
+    await applications.update(userId, applicationParam.parse(req.params).id, applicationBody.parse(req.body));
+    return { ok: true };
+  });
+
+  app.post('/applications/:id/send', async (req) => {
+    const userId = await requireUser(req);
+    await applications.send(userId, applicationParam.parse(req.params).id);
+    return { ok: true };
+  });
+
+  app.post('/applications/:id/withdraw', async (req) => {
+    const userId = await requireUser(req);
+    await applications.withdraw(userId, applicationParam.parse(req.params).id);
+    return { ok: true };
+  });
+
+  app.get('/operator/applications', async (req) => {
+    await requireOperator(await requireUser(req));
+    return applications.list();
+  });
+
+  app.get('/operator/applications/:id', async (req) => {
+    const userId = await requireUser(req);
+    await requireOperator(userId);
+    return applications.review(userId, applicationParam.parse(req.params).id);
+  });
+
+  app.post('/operator/applications/:id/decision', async (req) => {
+    const userId = await requireUser(req);
+    await requireOperator(userId);
+    const body = z.object({ outcome: z.enum(['approve', 'correct', 'decline']), message: z.string().trim().max(2000).optional() }).parse(req.body);
+    return applications.decide(userId, applicationParam.parse(req.params).id, body.outcome, body.message);
+  });
+
   // ------------------------------------------------------------ operator console
 
   app.post('/operator/organizations', async (req) => {
@@ -1036,6 +1110,9 @@ export async function buildServer(s: Services) {
     const body = z
       .object({ email, orgId: z.string().uuid(), role: z.enum(['owner', 'admin', 'officer', 'member']) })
       .parse(req.body);
+    const target = (await db.query('select status from organizations where id = $1', [body.orgId])).rows[0];
+    if (!target) throw new HttpError(404, 'no such organization');
+    if (target.status === 'applied') throw new HttpError(409, 'this organization is still an application. Decide it under Applications');
     return invite(userId, body.orgId, body.email, body.role);
   });
 
@@ -1046,7 +1123,7 @@ export async function buildServer(s: Services) {
       `select o.*, (select count(*) from memberships m where m.org_id = o.id)::int as members,
               (select status from verifications v where v.org_id = o.id) as verification,
               (select a.address from accounts a where a.org_id = o.id and a.status = 'deployed' limit 1) as account
-       from organizations o order by o.created_at desc`,
+       from organizations o where o.status <> 'applied' order by o.created_at desc`,
     );
     const nodes = cfg.chain.nodes ?? [];
     return {
@@ -1108,7 +1185,7 @@ export async function buildServer(s: Services) {
     const nodes = cfg.chain.nodes ?? [];
     let offeredNode: { address: string; url: string; seat: number } | null = null;
     if (org.kind === 'custodian' && !org.node_address) {
-      const custodians = await db.query(`select id, node_address from organizations where kind = 'custodian' order by created_at, id`);
+      const custodians = await db.query(`select id, node_address from organizations where kind = 'custodian' and status <> 'applied' order by created_at, id`);
       const waiting = custodians.rows.filter((r) => !r.node_address).map((r) => r.id as string);
       const taken = new Set(custodians.rows.map((r) => r.node_address as string | null).filter((a): a is string => Boolean(a)));
       offeredNode = offerNode(id, waiting, nodes, taken);
@@ -1161,7 +1238,7 @@ export async function buildServer(s: Services) {
     if (!prepared) throw new HttpError(400, 'that is not one of the prepared nodes');
     if (org.node_address && org.node_address !== body.address) throw new HttpError(409, 'this organization has already switched on its node');
     if (!org.node_address) {
-      const custodians = await db.query(`select id, node_address from organizations where kind = 'custodian' order by created_at, id`);
+      const custodians = await db.query(`select id, node_address from organizations where kind = 'custodian' and status <> 'applied' order by created_at, id`);
       const waiting = custodians.rows.filter((r) => !r.node_address).map((r) => r.id as string);
       const taken = new Set(custodians.rows.map((r) => r.node_address as string | null).filter((a): a is string => Boolean(a)));
       const offered = offerNode(id, waiting, nodes, taken);

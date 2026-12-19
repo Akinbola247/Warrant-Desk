@@ -43,7 +43,7 @@ const owner = (await db.query('select id from users where lower(email) = lower($
 
 for (const a of specs) {
   console.log(`\n${a.name} (${a.country}, ${a.kind.replace('_', ' ')})`);
-  let org = (await db.query(`select id from organizations where kind = 'authority' and legal_name = $1`, [a.name])).rows[0];
+  let org = (await db.query(`select id from organizations where kind = 'authority' and legal_name = $1 and status <> 'applied'`, [a.name])).rows[0];
   if (org) {
     console.log(`  already exists: ${org.id}`);
   } else {
