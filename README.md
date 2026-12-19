@@ -119,7 +119,7 @@ There is no demo video: you can use the real thing, in either of two ways.
 | Contracts | The live set on Stellar testnet | Your own set on Stellar testnet, deployed by the script |
 | Custodian nodes | Three, on Fly.io | Three, on your machine |
 | Emails | Sent for real | Caught on your machine and shown at http://localhost:8025 |
-| Identity checks | Self, in test mode | The compliance desk (you), or Self if you add credentials |
+| Identity checks | Self, with real passports | The compliance desk (you), or Self if you add credentials |
 
 Both use Stellar **testnet**. The USDC is test money from a faucet, and every fee is paid in free testnet XLM.
 
@@ -133,7 +133,7 @@ Open [warrant-desk.fly.dev](https://warrant-desk.fly.dev).
 2. **Sign up** with your email and a passkey. The code arrives by email.
 3. **Turn on private payments** on Home. Your browser makes the first proof, and 10 test USDC are added; your passkey is asked three times. After that, *Get test USDC* gives 10 more once a day.
 4. **Use the confidential wallet.** Pay another account, and withdraw. The amounts you send are encrypted on-chain: look the transaction up on stellar.expert and you see commitments, not the amount.
-5. **Identity, optional.** The live site uses Self in **test mode**. It accepts the mock passports that the Self app can create in its developer settings, not real documents. You do not need it: everything except business payroll and lifting the monthly limit works without it.
+5. **Identity, optional.** The live site verifies people with Self from a real electronic passport (the kind with a chip), scanned with the Self app on a phone that has NFC. Self shares only that you are 18 or over and not sanctioned, and the passport's country; never your name, number or photo. Each check costs the operator Self credits, and the site runs on Stellar's test network. You do not need it: everything except business payroll and lifting the monthly limit works without it, and on your own machine the compliance desk (you) verifies people instead.
 
 You can set up a business of your own on the live site straight away: **Add an organization → Set up a business**. Authorities and custodians apply from a verified account, and the operator checks each application before it joins, so to try those roles quickly, use Option B.
 
@@ -772,7 +772,7 @@ The roles (admin, KYC service, compliance desk, operator and three relayer chann
 | Custodian nodes | Three Fly apps, each with its own volume and key share: [node 1](https://warrant-desk-node-1.fly.dev/status), [node 2](https://warrant-desk-node-2.fly.dev/status), [node 3](https://warrant-desk-node-3.fly.dev/status). Each status page shows its seat, its public key share and how far it has indexed the token's events |
 | Council | Seated and active since 16 December 2026, epoch 1. Carried over to a new registry on 18 December 2026 with the same three seats and key shares. The shares on Stellar match the nodes', and make the token's auditor key ([public council page](https://warrant-desk.fly.dev/public/council)) |
 | Authorities | One accredited by two custodian votes on 17 December 2026, carried over with that date ([approved authorities](https://warrant-desk.fly.dev/public/authorities)) |
-| Identity | Self, with a test key: it accepts the mock passports the Self app can create, not real documents. A live key (`sk_live_`), which costs Self credits, would accept real ones |
+| Identity | Self, with a live key since 19 December 2026: it accepts real electronic passports, and each finished check costs Self credits |
 | Email | Sent through SMTP |
 | Contracts | Token, policy, verifier and accounts deployed on 16 December 2026. The registry was replaced on 18 December 2026 by carrying the council over, so warrants may name unverified accounts. Balances, accounts and verifications did not move |
 
