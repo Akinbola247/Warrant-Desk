@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["policy", "token", "registry", "verifier", "webauthn", "account", "factory"]
+members = ["policy", "token", "registry", "verifier", "webauthn", "account", "factory", "team"]
 
 [workspace.package]
 edition = "2021"

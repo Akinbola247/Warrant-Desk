@@ -2161,6 +2161,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wd-team"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk",
+ "stellar-accounts",
+ "wd-account",
+ "wd-webauthn",
+]
+
+[[package]]
 name = "wd-token"
 version = "0.1.0"
 dependencies = [

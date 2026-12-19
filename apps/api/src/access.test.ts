@@ -16,7 +16,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { Address, nativeToScVal, scValToNative, xdr } from '@stellar/stellar-sdk';
-import { type Assertion, invoke, read, scopedRules, signWithPasskey, tokenCalls } from '@warrant-desk/chain';
+import { type Assertion, anchorFor, invoke, read, scopedRules, signWithPasskey, tokenCalls } from '@warrant-desk/chain';
 import {
   Prover, box, initCrypto, keysFromPasskey, openAccountKey, registerInputs, registerPayload, sealingKeypair, shareAccountKey,
 } from '@warrant-desk/sdk';
@@ -175,13 +175,14 @@ describe.skipIf(!active || !relayerSecrets || !kycSecret)("officers' access to a
     const access = (await inject('GET', `/orgs/${orgId}/access`, founder.cookie)).json();
     const me = access.members.find((m: { userId: string }) => m.userId === officer.userId);
     const keyData = Buffer.from(me.passkeys[0].keyData, 'base64');
-    expect(access.scope.sort()).toEqual([TOKEN, USDC].sort());
+    const bank = anchorFor(cfg.chain.networkPassphrase)?.webAuthContract;
+    expect(access.scope.sort()).toEqual([TOKEN, USDC, ...(bank ? [bank] : [])].sort());
 
     // Claiming rules before adding them is refused.
     const early = await inject('POST', `/orgs/${orgId}/access`, founder.cookie, { userId: officer.userId, credentialId: officer.credentialId, rules: { [TOKEN]: 1, [USDC]: 2 }, sealedKey: { epk: 'a', nonce: 'b', ciphertext: 'c' } });
     expect(early.statusCode, early.body).toBe(400);
 
-    for (const [contract, name] of [[TOKEN, 'officer pay'], [USDC, 'officer usdc']] as const) {
+    for (const [contract, name] of [[TOKEN, 'officer pay'], [USDC, 'officer usdc'], ...(bank ? [[bank, 'officer bank']] : [])] as [string, string][]) {
       const res = await relay(founder, account, { ...officerRule(contract, keyData, name), contract: account.address });
       expect(res.statusCode, res.body).toBe(200);
       rules[contract] = (scValToNative(xdr.ScVal.fromXDR(res.json().returnValue, 'base64')) as { id: number }).id;

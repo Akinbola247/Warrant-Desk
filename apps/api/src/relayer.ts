@@ -373,13 +373,9 @@ export function warrantDeskPolicy(db: Db, net: Deployment, anchorCheck = anchorW
       const ok = await anchorCheck(call);
       return Boolean(ok && (await controls(db, ok.from, userId)));
     }
-    // Managing one's own account (adding a device, renaming a rule), or an organization's.
-    const r = await db.query(
-      `select 1 from accounts a
-       where a.address = $1 and a.status = 'deployed'
-         and (a.user_id = $2 or a.org_id in (select org_id from memberships where user_id = $2 and role in ('owner', 'admin')))`,
-      [call.contract, userId],
-    );
-    return Boolean(r.rowCount);
+    // Managing one's own account (adding a device, renaming a rule), or an organization's, its team
+    // included. Who may sign is the account's to decide: with a team, a change can need an officer's
+    // approval as well, and whoever approves last sends it.
+    return controls(db, call.contract, userId);
   };
 }

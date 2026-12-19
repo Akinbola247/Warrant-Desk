@@ -33,6 +33,12 @@ export interface Deployment extends Network {
      */
     webauthnVerifier: string;
     accountFactory: string;
+    /**
+     * The team policy an organization's account installs on its owner rule:
+     * officers as delegated signers, when their access ends, and how many
+     * people a payment needs. Absent on a deployment that predates it.
+     */
+    team?: string;
   };
   /** Wasm hash of the passkey account the factory deploys. */
   accountWasm: string;

@@ -8,7 +8,8 @@
 # development never touch the live instance.
 #
 # Order: verifier → policy → registry (the token's auditor) → token, then the
-# passkey account stack: WebAuthn verifier → account wasm → account factory.
+# passkey account stack: WebAuthn verifier → account wasm → account factory,
+# and the team policy organizations' accounts install for their officers.
 # Roles are separate testnet identities (stellar keys): <p>-admin, <p>-kyc,
 # <p>-desk, <p>-operator. On mainnet each belongs behind a multisig.
 set -euo pipefail
@@ -46,7 +47,7 @@ done
 
 # Reuses a contract already deployed under the alias; FRESH=1 redeploys all.
 if [ -n "${FRESH:-}" ]; then
-  for a in verifier policy registry token webauthn account-factory; do
+  for a in verifier policy registry token webauthn account-factory team; do
     "$STELLAR" contract alias rm "$P-$a" --network $NET >/dev/null 2>&1 || true
   done
 fi
@@ -102,6 +103,8 @@ echo "Deploying passkey accounts"
 WEBAUTHN=$(deploy wd-webauthn wd_webauthn)
 ACCOUNT_WASM=$("$STELLAR" contract upload --network $NET --source $P-admin --wasm "$WASM/wd_account.wasm" | tail -1)
 FACTORY=$(deploy wd-account-factory wd_account_factory -- --account_wasm "$ACCOUNT_WASM" --verifier "$WEBAUTHN")
+echo "Deploying team policy"
+TEAM=$(deploy wd-team wd_team)
 
 # The archive starts at the first deployment's ledger: kept across redeploys.
 # Prepared custodian nodes stay with the deployment across redeploys.
@@ -133,7 +136,8 @@ cat > "$OUT" <<JSON
     "registry": "$REGISTRY",
     "token": "$TOKEN",
     "webauthnVerifier": "$WEBAUTHN",
-    "accountFactory": "$FACTORY"
+    "accountFactory": "$FACTORY",
+    "team": "$TEAM"
   },
   "accountWasm": "$ACCOUNT_WASM",
   "roles": {

@@ -9,16 +9,32 @@
  * For an account that holds a confidential balance, the creator also seals
  * the account's spending key to the officer's passkey.
  *
+ * Access given through the account's team policy instead adds the officer's
+ * own passkey account to the owner rule as a delegated signer, with the end
+ * of their access if it has one; the policy limits them to the
+ * organization's contracts and counts them towards approvals.
+ *
  * The API records access only after checking the rules on-chain, and stops
  * recording it only once they are gone, so its view follows the account.
  */
 import { Contract, rpc, scValToNative, type xdr } from '@stellar/stellar-sdk';
-import { anchorFor, passkeyKeyData, read } from '@warrant-desk/chain';
+import { NO_END, type Team, anchorFor, passkeyKeyData, read, readTeam } from '@warrant-desk/chain';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
 import { uncompressedFromCose } from './accounts.js';
 
 export type OrgKind = 'business' | 'authority' | 'custodian' | 'operator';
+
+/**
+ * The rules a team member also holds with their own passkey: the bank
+ * anchor's sign-in contract, for a business. An anchor's sign-in (SEP-45)
+ * takes only the account's own entry, so it cannot carry the approval of the
+ * member's own account; this rule covers that one contract and nothing else.
+ */
+export function memberRulesFor(kind: OrgKind, chain: Config['chain']): string[] {
+  const anchor = anchorFor(chain.networkPassphrase);
+  return kind === 'business' && anchor ? [anchor.webAuthContract] : [];
+}
 
 /** The contracts an officer's rules cover, by organization kind. */
 export function scopeFor(kind: OrgKind, chain: Config['chain']): string[] {
@@ -40,7 +56,7 @@ export function keyDataOf(publicKeyCose: Uint8Array, credentialId: string): Buff
 interface OnChainRule {
   id: number;
   context_type: { tag: string; values?: unknown[] };
-  signers: { tag: string; values: [string, Uint8Array] }[];
+  signers: { tag: string; values: [string, Uint8Array?] }[];
   policies: unknown[];
   valid_until: number | null | undefined;
 }
@@ -58,26 +74,57 @@ async function ruleOf(cfg: Config, account: string, id: number): Promise<OnChain
 
 /**
  * Checks that each `rules[contract]` exists on the account, is scoped to that
- * contract, has no expiry or policies, and holds exactly the officer's passkey.
- * Returns what is wrong, or null.
+ * contract, has no policies, ends at `validUntil` (null: no end), and holds
+ * exactly the officer's passkey. Returns what is wrong, or null.
  */
-export async function checkRules(cfg: Config, account: string, rules: Record<string, number>, keyData: Buffer): Promise<string | null> {
+export async function checkRules(cfg: Config, account: string, rules: Record<string, number>, keyData: Buffer, validUntil: number | null = null): Promise<string | null> {
   for (const [contract, id] of Object.entries(rules)) {
     const r = await ruleOf(cfg, account, id);
     if (!r) return `rule ${id} is not on the account`;
     if (r.context_type.tag !== 'CallContract' || r.context_type.values?.[0] !== contract) return `rule ${id} is not scoped to ${contract}`;
-    if (r.policies.length || r.valid_until != null) return `rule ${id} has policies or an expiry`;
+    if (r.policies.length) return `rule ${id} has policies`;
+    if ((r.valid_until ?? null) !== validUntil) return `rule ${id} ends at a different time`;
     const [signer] = r.signers;
     if (
       r.signers.length !== 1 ||
       signer.tag !== 'External' ||
       signer.values[0] !== cfg.chain.contracts.webauthnVerifier ||
-      !Buffer.from(signer.values[1]).equals(keyData)
+      !Buffer.from(signer.values[1]!).equals(keyData)
     ) {
       return `rule ${id} does not hold exactly this officer's passkey`;
     }
   }
   return null;
+}
+
+/** The team on the account's owner rule, or null when there is none (or no team policy on this network). */
+export async function teamOf(cfg: Config, account: string): Promise<Team | null> {
+  if (!cfg.chain.contracts.team) return null;
+  return readTeam(cfg.chain, cfg.chain.contracts.team, account);
+}
+
+/**
+ * Checks that the team on the account has `member` with access ending at
+ * `validUntil` (null: no end), and that the owner rule holds them as a
+ * delegated signer. Returns what is wrong, or null.
+ */
+export async function checkMember(cfg: Config, account: string, member: string, validUntil: number | null): Promise<string | null> {
+  const team = await teamOf(cfg, account);
+  if (!team) return 'the account has no team';
+  const m = team.members.find((x) => x.address === member);
+  if (!m) return `${member} is not on the team`;
+  if (m.validUntil !== (validUntil ?? NO_END)) return 'their access ends at a different time on the account';
+  const owner = await ruleOf(cfg, account, 0);
+  if (!owner?.signers.some((s) => s.tag === 'Delegated' && s.values[0] === member)) return 'the owner rule does not hold them';
+  return null;
+}
+
+/** Whether the account still names `member` anywhere: on the team, or on its owner rule. */
+export async function stillMember(cfg: Config, account: string, member: string): Promise<boolean> {
+  const team = await teamOf(cfg, account);
+  if (team?.members.some((x) => x.address === member)) return true;
+  const owner = await ruleOf(cfg, account, 0);
+  return Boolean(owner?.signers.some((s) => s.tag === 'Delegated' && s.values[0] === member));
 }
 
 /** The id the account will give its next rule: every rule it has had is below it. */
@@ -111,7 +158,7 @@ export async function rulesHolding(cfg: Config, account: string, keyData: Buffer
       r.signers.length === 1 &&
       signer.tag === 'External' &&
       signer.values[0] === cfg.chain.contracts.webauthnVerifier &&
-      Buffer.from(signer.values[1]).equals(keyData)
+      Buffer.from(signer.values[1]!).equals(keyData)
     ) {
       out.push({ id, contract: r.context_type.values![0] as string });
     }
@@ -133,6 +180,8 @@ export async function accessOf(db: Db, cfg: Config, orgId: string) {
   const members = (
     await db.query(
       `select u.id as user_id, u.name, u.email, m.role,
+              (select json_build_object('address', pa.address, 'credentialId', pa.credential_id) from accounts pa
+               where pa.user_id = u.id and pa.org_id is null and pa.status = 'deployed' order by pa.created_at limit 1) as personal,
               coalesce(json_agg(json_build_object(
                 'credentialId', p.credential_id, 'label', p.label, 'createdAt', p.created_at,
                 'sealingKey', p.sealing_key, 'publicKey', encode(p.public_key, 'base64')
@@ -146,15 +195,22 @@ export async function accessOf(db: Db, cfg: Config, orgId: string) {
   const grants = account
     ? (
         await db.query(
-          `select s.user_id, s.credential_id, s.rules, s.granted_at, g.name as granted_by_name
+          `select s.user_id, s.credential_id, s.rules, s.member, s.valid_until, s.granted_at, g.name as granted_by_name
            from account_signers s left join users g on g.id = s.granted_by where s.account = $1`,
           [account.address],
         )
       ).rows
     : [];
+  // The team is read from the account itself; an account the chain cannot answer for shows none.
+  const onChain = account?.status === 'deployed' ? await teamOf(cfg, account.address).catch(() => null) : null;
+  const team = onChain && { ...onChain, ends: Object.fromEntries(onChain.ends) };
   return {
     kind: org.kind as OrgKind,
     scope: scopeFor(org.kind, cfg.chain),
+    teams: Boolean(cfg.chain.contracts.team),
+    team,
+    /** For a team member: the contracts they also hold a rule for with their passkey. */
+    memberScope: memberRulesFor(org.kind, cfg.chain),
     account: account ? { address: account.address as string, status: account.status as string, creatorId: account.creator_id as string | null } : null,
     members: members.map((m) => {
       const grant = grants.find((g) => g.user_id === m.user_id);
@@ -164,6 +220,8 @@ export async function accessOf(db: Db, cfg: Config, orgId: string) {
         email: m.email as string,
         role: m.role as string,
         creator: account?.creator_id === m.user_id,
+        /** Their own passkey account, which approves for them as a team member. */
+        personal: (m.personal as { address: string; credentialId: string } | null) ?? null,
         passkeys: (m.passkeys as { credentialId: string; label: string | null; createdAt: string; sealingKey: string | null; publicKey: string }[]).map((p) => ({
           credentialId: p.credentialId,
           label: p.label,
@@ -179,7 +237,14 @@ export async function accessOf(db: Db, cfg: Config, orgId: string) {
           })(),
         })),
         access: grant
-          ? { credentialId: grant.credential_id as string, rules: grant.rules as Record<string, number>, grantedAt: grant.granted_at as string, grantedBy: grant.granted_by_name as string | null }
+          ? {
+              credentialId: grant.credential_id as string,
+              rules: grant.rules as Record<string, number>,
+              member: (grant.member as string | null) ?? null,
+              validUntil: grant.valid_until == null ? null : Number(grant.valid_until),
+              grantedAt: grant.granted_at as string,
+              grantedBy: grant.granted_by_name as string | null,
+            }
           : null,
       };
     }),

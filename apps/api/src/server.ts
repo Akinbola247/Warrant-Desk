@@ -5,7 +5,7 @@ import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simp
 import { ChainError, read, unanswered } from '@warrant-desk/chain';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
-import { accessOf, checkRules, keyDataOf, rulesHolding } from './access.js';
+import { accessOf, checkMember, checkRules, keyDataOf, rulesHolding, stillMember } from './access.js';
 import { Auth, AuthError, SESSION_COOKIE, newToken, sha256 } from './auth.js';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
@@ -324,7 +324,7 @@ export async function buildServer(s: Services) {
         `select a.address, a.label, a.org_id, a.status, a.deploy_tx, a.created_at, a.deposit_g,
                 coalesce(s.credential_id, a.credential_id) as credential_id,
                 case when s.credential_id is null then encode(a.key_data, 'base64') end as key_data,
-                s.rules, s.sealed_key, encode(sp.public_key, 'base64') as signer_public_key,
+                s.rules, s.member, s.valid_until, s.sealed_key, encode(sp.public_key, 'base64') as signer_public_key,
                 a.credential_id as creator_credential_id
          from accounts a
          left join account_signers s on s.account = a.address and s.user_id = $1
@@ -474,9 +474,13 @@ export async function buildServer(s: Services) {
       .object({
         userId: z.string().uuid(),
         credentialId: z.string().regex(/^[A-Za-z0-9_-]{16,1366}$/),
-        rules: z.record(z.string().regex(/^C[A-Z2-7]{55}$/), z.number().int().min(1)),
+        // Either rules holding the officer's passkey, or their own account on the team.
+        rules: z.record(z.string().regex(/^C[A-Z2-7]{55}$/), z.number().int().min(1)).optional(),
+        member: z.string().regex(/^C[A-Z2-7]{55}$/).optional(),
+        validUntil: z.number().int().min(1).max(0xfffffffe).nullable().optional(),
         sealedKey: sealedBox.optional(),
       })
+      .refine((b) => Boolean(b.member) || Boolean(b.rules), 'give rules, a member, or both')
       .parse(req.body);
     const a = await accessOf(db, cfg, id);
     if (!a.account || a.account.status !== 'deployed') throw new HttpError(409, 'the organization has not created its account yet');
@@ -486,18 +490,36 @@ export async function buildServer(s: Services) {
     if (member.creator) throw new HttpError(400, 'the creator already controls the account');
     const passkey = member.passkeys.find((p) => p.credentialId === body.credentialId);
     if (!passkey?.keyData) throw new HttpError(400, 'that passkey cannot sign for an account');
-    const scope = [...a.scope].sort();
-    if (JSON.stringify(Object.keys(body.rules).sort()) !== JSON.stringify(scope)) throw new HttpError(400, `rules must cover exactly ${scope.join(', ')}`);
     if (a.kind === 'business' && !body.sealedKey) throw new HttpError(400, 'a business account needs its key sealed to the officer');
-    const wrong = await checkRules(cfg, a.account.address, body.rules, Buffer.from(passkey.keyData, 'base64'));
-    if (wrong) throw new HttpError(400, `the account's rules do not match: ${wrong}`);
+    if (body.member) {
+      // Their own account approves for them, with the passkey that opens it; the key is sealed to that passkey.
+      if (!member.personal || member.personal.address !== body.member) throw new HttpError(400, "a team member is the officer's own account");
+      if (member.personal.credentialId !== body.credentialId) throw new HttpError(400, "use the passkey that opens the officer's own account");
+      const wrong = await checkMember(cfg, a.account.address, body.member, body.validUntil ?? null);
+      if (wrong) throw new HttpError(400, `the account's team does not match: ${wrong}`);
+      // And the narrow rules a member holds with their passkey, ending with their access.
+      const want = [...a.memberScope].sort();
+      if (JSON.stringify(Object.keys(body.rules ?? {}).sort()) !== JSON.stringify(want)) throw new HttpError(400, `rules must cover exactly ${want.join(', ') || 'nothing'}`);
+      const bad = await checkRules(cfg, a.account.address, body.rules ?? {}, Buffer.from(passkey.keyData, 'base64'), body.validUntil ?? null);
+      if (bad) throw new HttpError(400, `the account's rules do not match: ${bad}`);
+    } else {
+      const scope = [...a.scope].sort();
+      if (JSON.stringify(Object.keys(body.rules!).sort()) !== JSON.stringify(scope)) throw new HttpError(400, `rules must cover exactly ${scope.join(', ')}`);
+      const wrong = await checkRules(cfg, a.account.address, body.rules!, Buffer.from(passkey.keyData, 'base64'));
+      if (wrong) throw new HttpError(400, `the account's rules do not match: ${wrong}`);
+    }
     await db.query(
-      `insert into account_signers (account, user_id, credential_id, rules, sealed_key, granted_by) values ($1,$2,$3,$4,$5,$6)
-       on conflict (account, user_id) do update set credential_id = excluded.credential_id, rules = excluded.rules,
-         sealed_key = excluded.sealed_key, granted_by = excluded.granted_by, granted_at = now()`,
-      [a.account.address, body.userId, body.credentialId, JSON.stringify(body.rules), body.sealedKey ? JSON.stringify(body.sealedKey) : null, userId],
+      `insert into account_signers (account, user_id, credential_id, rules, member, valid_until, sealed_key, granted_by) values ($1,$2,$3,$4,$5,$6,$7,$8)
+       on conflict (account, user_id) do update set credential_id = excluded.credential_id, rules = excluded.rules, member = excluded.member,
+         valid_until = excluded.valid_until, sealed_key = excluded.sealed_key, granted_by = excluded.granted_by, granted_at = now()`,
+      [
+        a.account.address, body.userId, body.credentialId, JSON.stringify(body.rules ?? {}), body.member ?? null, body.member ? (body.validUntil ?? null) : null,
+        body.sealedKey ? JSON.stringify(body.sealedKey) : null, userId,
+      ],
     );
-    await audit(userId, 'account.access_granted', a.account.address, { org: id, officer: body.userId, rules: body.rules });
+    await audit(userId, 'account.access_granted', a.account.address, {
+      org: id, officer: body.userId, ...(body.member ? { member: body.member, validUntil: body.validUntil ?? null } : { rules: body.rules }),
+    });
     return { ok: true };
   });
 
@@ -525,7 +547,8 @@ export async function buildServer(s: Services) {
     const a = await accessOf(db, cfg, p.id);
     const grant = a.members.find((m) => m.userId === p.userId)?.access;
     if (!a.account || !grant) throw new HttpError(404, 'that person has no access to the account');
-    // Every rule holding any of their passkeys must be gone, recorded or not.
+    // Off the team, and every rule holding any of their passkeys gone, recorded or not.
+    if (grant.member && (await stillMember(cfg, a.account.address, grant.member))) throw new HttpError(409, 'take them off the account\'s team first');
     const member = a.members.find((m) => m.userId === p.userId)!;
     for (const pk of member.passkeys) {
       if (pk.keyData && (await rulesHolding(cfg, a.account.address, Buffer.from(pk.keyData, 'base64'))).length) {

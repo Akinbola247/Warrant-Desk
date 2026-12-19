@@ -74,8 +74,16 @@ export interface AccountRow {
   /** Key data of the passkey this person signs with: the creator's, or their own when given access. */
   key_data: string;
   credential_id: string;
-  /** For an officer given access: the account's rule for each contract they may call. */
+  /**
+   * For an officer given access: the account's rule for each contract they may
+   * call with their passkey. For a team member, only the narrow ones (the bank
+   * anchor's sign-in); everything else they sign through `member`.
+   */
   rules?: Record<string, number> | null;
+  /** For a team member: their own passkey account, a delegated signer on the account's owner rule. */
+  member?: string | null;
+  /** For a team member whose access ends: its last ledger. */
+  valid_until?: number | string | null;
   /** For an officer given access to a balance: the account's spending key, sealed to their passkey. */
   sealed_key?: { epk: string; nonce: string; ciphertext: string } | null;
   /** The passkey that created the account and holds its owner rule. */
@@ -374,17 +382,26 @@ function verifierFor(account: Pick<AccountRow, 'address' | 'key_data'>, keyData:
   return pending;
 }
 
-type Signer = Pick<AccountRow, 'address' | 'key_data' | 'rules'>;
+type Signer = Pick<AccountRow, 'address' | 'key_data' | 'rules' | 'member' | 'valid_until'>;
+
+/** Said when a team member's access to an account has ended. */
+export const ACCESS_ENDED = 'Your access to this account has ended. Ask the person who created it to renew it.';
 
 /**
- * Signs one authorization entry for `account` with this person's passkey:
- * under the owner rule for the account's creator, under their own rules for
- * an officer given access. One passkey prompt.
+ * Signs one authorization entry for `account` with this person's passkey, in
+ * one prompt. The account's creator signs under the owner rule; an officer
+ * given access under their own rules; a team member through their own
+ * account, which adds a second entry approving for them (or, for the few
+ * contracts they hold a rule for, such as a bank anchor's sign-in, under that
+ * rule). An entry for another address is returned unchanged.
  */
-export async function signEntry(account: Signer, entry: xdr.SorobanAuthorizationEntry, validUntilLedger: number): Promise<xdr.SorobanAuthorizationEntry> {
+export async function signEntries(account: Signer, entry: xdr.SorobanAuthorizationEntry, validUntilLedger: number): Promise<xdr.SorobanAuthorizationEntry[]> {
+  const { Address } = await import('@stellar/stellar-sdk');
+  const { addressCredentials, contextContracts, signAsMember, signWithPasskey, scopedRules } = await import('@warrant-desk/chain');
+  const creds = addressCredentials(entry.credentials);
+  if (!creds || Address.fromScAddress(creds.address).toString() !== account.address) return [entry];
   const keyData = fromB64(account.key_data);
   const credentialId = keyData.slice(65);
-  const verifier = await verifierFor(account, keyData);
   const getAssertion = async (challenge: Uint8Array): Promise<Assertion> => {
     const r = (await assert(credentialId, challenge)).response as AuthenticatorAssertionResponse;
     return {
@@ -393,9 +410,26 @@ export async function signEntry(account: Signer, entry: xdr.SorobanAuthorization
       signature: new Uint8Array(r.signature),
     };
   };
-  const { signWithPasskey, scopedRules } = await import('@warrant-desk/chain');
+  if (account.member) {
+    // The sign window starts at the latest ledger.
+    if (account.valid_until != null && Number(account.valid_until) < validUntilLedger - 60) throw new Error(ACCESS_ENDED);
+    const rules = account.rules ?? {};
+    if (!contextContracts(entry.rootInvocation).every((c) => c && rules[c] !== undefined)) {
+      const verifier = await verifierFor({ address: account.member, key_data: account.key_data }, keyData);
+      const s = await signAsMember(entry, { account: account.member, verifier, keyData }, getAssertion, validUntilLedger, NETWORK_PASSPHRASE);
+      return [s.entry, s.delegate];
+    }
+  }
+  const verifier = await verifierFor(account, keyData);
   const ruleFor = account.rules ? scopedRules(account.rules) : undefined;
-  return signWithPasskey(entry, { account: account.address, verifier, keyData }, getAssertion, validUntilLedger, NETWORK_PASSPHRASE, ruleFor);
+  return [await signWithPasskey(entry, { account: account.address, verifier, keyData }, getAssertion, validUntilLedger, NETWORK_PASSPHRASE, ruleFor)];
+}
+
+/** The same, for an entry that must stay a single entry (a bank anchor's sign-in). */
+export async function signEntry(account: Signer, entry: xdr.SorobanAuthorizationEntry, validUntilLedger: number): Promise<xdr.SorobanAuthorizationEntry> {
+  const out = await signEntries(account, entry, validUntilLedger);
+  if (out.length !== 1) throw new Error('your access to this account does not cover this sign-in');
+  return out[0];
 }
 
 /**
@@ -409,14 +443,7 @@ export async function relay(account: Signer, call: ContractCall, anchor?: { id: 
   const { xdr: X } = await import('@stellar/stellar-sdk');
   const auth: string[] = [];
   for (const entry of prep.auth) {
-    const e = X.SorobanAuthorizationEntry.fromXDR(entry, 'base64');
-    // Entries for other addresses (none today) are passed through untouched.
-    const signed = await signEntry(account, e, prep.validUntilLedger).catch((err) => {
-      // A call outside an officer's rules is theirs to know about; anything else is another address's entry.
-      if (err instanceof Error && /does not cover/.test(err.message)) throw err;
-      return e;
-    });
-    auth.push(signed.toXDR('base64'));
+    for (const signed of await signEntries(account, X.SorobanAuthorizationEntry.fromXDR(entry, 'base64'), prep.validUntilLedger)) auth.push(signed.toXDR('base64'));
   }
   return api<Relayed>('/relay/submit', { ...body, auth });
 }
