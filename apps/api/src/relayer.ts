@@ -15,8 +15,8 @@
  * instances can share them without sequence-number collisions.
  */
 import { createHash } from 'node:crypto';
-import { type FeeBumpTransaction, Keypair, Operation, SorobanDataBuilder, type Transaction, TransactionBuilder, rpc, xdr } from '@stellar/stellar-sdk';
-import { type Deployment, patiently, unanswered } from '@warrant-desk/chain';
+import { type FeeBumpTransaction, Keypair, Operation, SorobanDataBuilder, type Transaction, TransactionBuilder, rpc, scValToNative, xdr } from '@stellar/stellar-sdk';
+import { AnchorClient, type Deployment, anchorFor, patiently, stroopsOf, tokenClaims, unanswered, withdrawDestination } from '@warrant-desk/chain';
 import type { PoolClient } from 'pg';
 import type { Db } from './db.js';
 import { NotConfigured } from './mailer.js';
@@ -26,6 +26,8 @@ export interface Call {
   fn: string;
   /** Arguments as base64 XDR `ScVal`s. */
   args: string[];
+  /** For a USDC transfer to a bank anchor: the anchor's transaction and the account's token with that anchor. */
+  anchor?: { id: string; token: string };
 }
 
 export interface Prepared {
@@ -296,8 +298,66 @@ function simulationError(sim: rpc.Api.SimulateTransactionErrorResponse): RelayEr
   return refused;
 }
 
-/** Warrant Desk's relay policy: its own contracts, and accounts its users control. */
-export function warrantDeskPolicy(db: Db, net: Deployment): RelayPolicy {
+/** Accounts this user may move money from: their own, and their organizations'. */
+async function controls(db: Db, account: string, userId: string): Promise<boolean> {
+  const r = await db.query(
+    `select 1 from accounts a
+     where a.address = $1 and a.status = 'deployed'
+       and (a.user_id = $2 or a.org_id in (select org_id from memberships where user_id = $2))`,
+    [account, userId],
+  );
+  return Boolean(r.rowCount);
+}
+
+/**
+ * A USDC transfer is relayed only as the payment a bank anchor is waiting for:
+ * the anchor itself, asked with the account's own token, must say that this
+ * withdrawal is waiting for exactly this amount at exactly this address. The
+ * relayer never pays for an arbitrary transfer of public USDC.
+ */
+export function anchorWithdrawalCheck(net: Deployment, f: typeof fetch = (...a) => fetch(...a)) {
+  const config = anchorFor(net.networkPassphrase);
+  let client: { at: number; c: Promise<AnchorClient> } | null = null;
+  const anchor = () => {
+    if (!config) throw new RelayError(403, 'bank transfers are not available on this network');
+    if (!client || Date.now() - client.at > 10 * 60_000) {
+      client = { at: Date.now(), c: AnchorClient.connect(config, f) };
+      client.c.catch(() => (client = null));
+    }
+    return client.c;
+  };
+  return async (call: Call): Promise<{ from: string } | null> => {
+    if (call.contract !== net.contracts.usdc || call.fn !== 'transfer' || !call.anchor || call.args.length !== 3) return null;
+    const [from, to, amount] = call.args.map((a) => scValToNative(xdr.ScVal.fromXDR(a, 'base64')) as unknown);
+    if (typeof from !== 'string' || typeof to !== 'string' || typeof amount !== 'bigint') return null;
+    let sub: string;
+    try {
+      sub = tokenClaims(call.anchor.token).sub;
+    } catch {
+      return null;
+    }
+    if (sub !== from) return null;
+    const c = await anchor();
+    let t;
+    try {
+      t = await c.transaction(call.anchor.token, call.anchor.id);
+    } catch (err) {
+      throw new RelayError(400, `${c.config.name} could not confirm this withdrawal: ${(err as Error).message}`);
+    }
+    if (t.kind !== 'withdrawal' || t.status !== 'pending_user_transfer_start' || !t.amount_in) return null;
+    let dest: string;
+    try {
+      dest = withdrawDestination(t);
+    } catch {
+      return null;
+    }
+    if (dest !== to || stroopsOf(t.amount_in) !== amount) return null;
+    return { from };
+  };
+}
+
+/** Warrant Desk's relay policy: its own contracts, accounts its users control, and payments to a bank anchor. */
+export function warrantDeskPolicy(db: Db, net: Deployment, anchorCheck = anchorWithdrawalCheck(net)): RelayPolicy {
   const allowed: Record<string, string[]> = {
     [net.contracts.token]: ['register', 'deposit', 'merge', 'withdraw', 'confidential_transfer'],
     [net.contracts.registry]: [
@@ -309,6 +369,10 @@ export function warrantDeskPolicy(db: Db, net: Deployment): RelayPolicy {
   return async (call, userId) => {
     if (allowed[call.contract]?.includes(call.fn)) return true;
     if (!userId) return false;
+    if (call.contract === net.contracts.usdc) {
+      const ok = await anchorCheck(call);
+      return Boolean(ok && (await controls(db, ok.from, userId)));
+    }
     // Managing one's own account (adding a device, renaming a rule), or an organization's.
     const r = await db.query(
       `select 1 from accounts a

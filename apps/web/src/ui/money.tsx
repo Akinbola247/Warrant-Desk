@@ -8,8 +8,11 @@ import type { FlowKey, Money, Paid } from '../lib/money';
 import { useNames } from '../lib/names';
 import { MOVE_IN_PLAN, SEND_PLAN, STEP, TURN_ON_PLAN, WITHDRAW_PLAN, payeeProblem } from '../lib/wallet';
 import { Addr, AddrFull, Btn, Checks, Dialog, Empty, ErrorNote, Flow, KV, Lnk, Loading, Note, Options, Sec, Table, Tag, Term, TextField, TxLink, onSubmit, useAction } from './kit';
+import { bankAnchor } from '../lib/anchor';
+import { BankDialog } from './bank';
 
-export type MoneyDialog = 'send' | 'withdraw' | 'add' | 'part' | 'turnon' | null;
+/** `bankout:<id>` reopens a bank withdrawal the anchor is waiting to be paid for. */
+export type MoneyDialog = 'send' | 'withdraw' | 'add' | 'part' | 'turnon' | 'bankin' | 'bankout' | `bankout:${string}` | null;
 
 const PLANS: Partial<Record<FlowKey, string[]>> = { turnon: TURN_ON_PLAN, movein: MOVE_IN_PLAN, merge: [STEP.add, STEP.wait] };
 
@@ -214,7 +217,7 @@ function SeeWho({ out }: { out: boolean }) {
 const isAddress = (v: string) => StrKey.isValidContract(v) || StrKey.isValidEd25519PublicKey(v);
 
 /** Sending and withdrawing: fill in, review, done. */
-function Pay({ m, out, onClose }: { m: Money; out: boolean; onClose: () => void }) {
+function Pay({ m, out, onClose, onBank }: { m: Money; out: boolean; onClose: () => void; onBank?: () => void }) {
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
   const [problem, setProblem] = useState<{ to?: string; amount?: string }>({});
@@ -280,6 +283,7 @@ function Pay({ m, out, onClose }: { m: Money; out: boolean; onClose: () => void 
         </>
       ) : (
         <form id="pay" onSubmit={onSubmit(() => review.run())}>
+          {out && onBank && <Note tone="info" title="Sending to a bank account?" action={<Btn sm onClick={onBank}>To a bank</Btn>}>{bankAnchor!.name} pays it out to your bank.</Note>}
           <TextField
             label={out ? 'Withdraw to' : 'Pay to'} mono placeholder={out ? 'G… or C…' : 'C…'} value={to} onChange={(v) => { setTo(v); setProblem((p) => ({ ...p, to: undefined })); }} error={problem.to}
             help={out ? 'A Stellar address that accepts USDC, in a wallet you control.' : 'The other person finds their address under Add money on their Home page.'}
@@ -302,13 +306,14 @@ function Pay({ m, out, onClose }: { m: Money; out: boolean; onClose: () => void 
 
 function AddMoney({ m, faucetTo, onClose, show }: { m: Money; faucetTo: string; onClose: () => void; show: (d: MoneyDialog) => void }) {
   const test = chain.network === 'testnet';
-  const [from, setFrom] = useState<'out' | 'in' | 'test'>('out');
+  const [from, setFrom] = useState<'out' | 'in' | 'test' | 'bank'>('out');
   const { deposit_g: depositTo, address } = m.account;
   return (
     <Dialog side title="Add money" sub="Where is it coming from?" onClose={onClose} footer={<Btn onClick={onClose}>Done</Btn>}>
       <Options
         label="Where the money comes from" value={from} onChange={setFrom}
         options={[
+          ...(bankAnchor ? [['bank', 'A bank account', `Through ${bankAnchor.name}`] as ['bank', string, string]] : []),
           ['out', 'An exchange, employer or other wallet', 'Anyone paying you ordinary USDC'],
           ['in', 'Someone who uses Warrant Desk', 'The amount stays private'],
           ...(test ? [['test', 'Test USDC', '10 a day, for trying things out'] as ['test', string, string]] : []),
@@ -329,6 +334,9 @@ function AddMoney({ m, faucetTo, onClose, show }: { m: Money; faucetTo: string; 
       ) : (
         <Note tone="info" title="Turn on private payments first" action={m.canSign && !m.hold && <Btn sm kind="pri" onClick={() => show('turnon')}>Turn on</Btn>}>Until then nobody can pay this account privately.</Note>
       ))}
+      {from === 'bank' && (m.canSign && !m.hold ? (
+        <><p>{bankAnchor!.name} takes the money from your bank and sends it here as USDC. It then moves into your private balance.</p><div className="acts"><Btn kind="pri" onClick={() => show('bankin')}>Continue</Btn></div></>
+      ) : <Note tone="info" title="Only people who can sign for this account can do this">{m.hold === 'blocked' ? 'This account is blocked.' : 'Ask someone with signing access.'}</Note>)}
       {from === 'test' && <><p>Adds 10.00 test USDC to this account, once a day. <Term k="test">It has no value</Term>.</p><div className="acts"><Btn to={faucetTo}>Open the test USDC page</Btn></div></>}
     </Dialog>
   );
@@ -338,11 +346,15 @@ export function MoneyDialogs({ m, open, show, faucetTo }: { m: Money; open: Mone
   const close = () => { m.clear(); show(null); };
   switch (open) {
     case 'send': return <Pay key="send" m={m} out={false} onClose={close} />;
-    case 'withdraw': return <Pay key="withdraw" m={m} out onClose={close} />;
+    case 'withdraw': return <Pay key="withdraw" m={m} out onClose={close} onBank={bankAnchor ? () => show('bankout') : undefined} />;
+    case 'bankin': return <BankDialog key="bankin" m={m} kind="deposit" onClose={close} />;
+    case 'bankout': return <BankDialog key="bankout" m={m} kind="withdraw" onClose={close} />;
     case 'add': return <AddMoney m={m} faucetTo={faucetTo} onClose={close} show={show} />;
     case 'part': return <MovePart m={m} onClose={close} />;
     case 'turnon': return <TurnOn m={m} onClose={close} />;
-    default: return null;
+    default:
+      if (open?.startsWith('bankout:')) return <BankDialog key={open} m={m} kind="withdraw" resume={open.slice(8)} onClose={close} />;
+      return null;
   }
 }
 

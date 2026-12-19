@@ -374,13 +374,17 @@ function verifierFor(account: Pick<AccountRow, 'address' | 'key_data'>, keyData:
   return pending;
 }
 
-export async function relay(account: Pick<AccountRow, 'address' | 'key_data' | 'rules'>, call: ContractCall): Promise<Relayed> {
-  const body = { contract: call.contract, fn: call.fn, args: call.args.map((a) => a.toXDR('base64')) };
-  const prep = await api<{ auth: string[]; validUntilLedger: number }>('/relay/prepare', body);
+type Signer = Pick<AccountRow, 'address' | 'key_data' | 'rules'>;
+
+/**
+ * Signs one authorization entry for `account` with this person's passkey:
+ * under the owner rule for the account's creator, under their own rules for
+ * an officer given access. One passkey prompt.
+ */
+export async function signEntry(account: Signer, entry: xdr.SorobanAuthorizationEntry, validUntilLedger: number): Promise<xdr.SorobanAuthorizationEntry> {
   const keyData = fromB64(account.key_data);
   const credentialId = keyData.slice(65);
-  const verifier = prep.auth.length ? await verifierFor(account, keyData) : '';
-  const signer = { account: account.address, verifier, keyData };
+  const verifier = await verifierFor(account, keyData);
   const getAssertion = async (challenge: Uint8Array): Promise<Assertion> => {
     const r = (await assert(credentialId, challenge)).response as AuthenticatorAssertionResponse;
     return {
@@ -389,13 +393,25 @@ export async function relay(account: Pick<AccountRow, 'address' | 'key_data' | '
       signature: new Uint8Array(r.signature),
     };
   };
-  const [{ xdr: X }, { signWithPasskey, scopedRules }] = await Promise.all([import('@stellar/stellar-sdk'), import('@warrant-desk/chain')]);
+  const { signWithPasskey, scopedRules } = await import('@warrant-desk/chain');
   const ruleFor = account.rules ? scopedRules(account.rules) : undefined;
+  return signWithPasskey(entry, { account: account.address, verifier, keyData }, getAssertion, validUntilLedger, NETWORK_PASSPHRASE, ruleFor);
+}
+
+/**
+ * Runs a contract call from `account`, signed with this person's passkey and
+ * paid by the operator's relayer. `anchor` names the bank anchor's
+ * transaction when the call is the payment that anchor is waiting for.
+ */
+export async function relay(account: Signer, call: ContractCall, anchor?: { id: string; token: string }): Promise<Relayed> {
+  const body = { contract: call.contract, fn: call.fn, args: call.args.map((a) => a.toXDR('base64')), ...(anchor ? { anchor } : {}) };
+  const prep = await api<{ auth: string[]; validUntilLedger: number }>('/relay/prepare', body);
+  const { xdr: X } = await import('@stellar/stellar-sdk');
   const auth: string[] = [];
   for (const entry of prep.auth) {
     const e = X.SorobanAuthorizationEntry.fromXDR(entry, 'base64');
     // Entries for other addresses (none today) are passed through untouched.
-    const signed = await signWithPasskey(e, signer, getAssertion, prep.validUntilLedger, NETWORK_PASSPHRASE, ruleFor).catch((err) => {
+    const signed = await signEntry(account, e, prep.validUntilLedger).catch((err) => {
       // A call outside an officer's rules is theirs to know about; anything else is another address's entry.
       if (err instanceof Error && /does not cover/.test(err.message)) throw err;
       return e;

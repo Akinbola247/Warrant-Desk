@@ -4,7 +4,7 @@
  * is rebuilt from public events with the viewing key, so there is nothing
  * to back up besides the passkey.
  */
-import { Address, scValToNative } from '@stellar/stellar-sdk';
+import { Address, nativeToScVal, scValToNative } from '@stellar/stellar-sdk';
 import {
   type AccountKeys,
   type Prover,
@@ -56,6 +56,7 @@ const STEP = {
   prove: 'Preparing the withdrawal. This takes a few seconds',
   confirm: 'Confirm with your passkey',
   wait: 'Waiting for Stellar to confirm',
+  toBank: 'Confirm with your passkey: send it to the anchor',
 };
 export { STEP };
 export const SEND_PLAN = [STEP.check, STEP.encrypt, STEP.confirm, STEP.wait];
@@ -291,6 +292,19 @@ export async function send(account: AccountRow, state: WalletState, to: string, 
   progress(STEP.confirm);
   const r = await relay(account, calls.transfer(account.address, to, built.payload, proof));
   return { ...r, next: built.next };
+}
+
+/**
+ * Sends public USDC from the account to the address a bank anchor gave for a
+ * withdrawal. The relayer pays the fee only after the anchor confirms it is
+ * waiting for exactly this payment.
+ */
+export async function payToAnchor(account: AccountRow, to: string, amount: bigint, anchor: { id: string; token: string }) {
+  return relay(account, {
+    contract: chain.contracts.usdc,
+    fn: 'transfer',
+    args: [new Address(account.address).toScVal(), new Address(to).toScVal(), nativeToScVal(amount, { type: 'i128' })],
+  }, anchor);
 }
 
 /** Moves confidential funds back to a public USDC balance (the amount is public). */

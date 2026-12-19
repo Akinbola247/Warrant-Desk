@@ -8,6 +8,7 @@ import { useSeen } from '../../lib/seen';
 import { KIND_LABEL as WS_LABEL, homeOf, useAttention, waitingIn } from '../../lib/workspace';
 import { Btn, Head, Note, Row, Rows, Sec, SetupList, Tag } from '../../ui/kit';
 import { Activity, HoldNote, MoneyDialogs, type MoneyDialog, MoneyLoading, MoneyPanel } from '../../ui/money';
+import { BankTransfers } from '../../ui/bank';
 
 /** An authority is asking right now: what they want and where it stands. */
 function OpenRequests() {
@@ -69,6 +70,7 @@ function Account({ me, account }: { me: Me; account: AccountRow }) {
       {!waiting && m.on !== false || m.wallet || (m.pub ?? 0n) > 0n ? (
         <>
           <MoneyPanel m={m} show={show} verified={verified} verifyTo="/verify" />
+          <BankTransfers m={m} onResume={(id) => show(`bankout:${id}`)} />
           <Activity m={m} show={show} />
         </>
       ) : waiting && (

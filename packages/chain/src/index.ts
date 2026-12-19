@@ -4,3 +4,4 @@ export * from './events.js';
 export * from './token.js';
 export * from './smartAccount.js';
 export * from './confidential.js';
+export * from './anchor.js';

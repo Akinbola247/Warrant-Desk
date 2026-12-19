@@ -8,6 +8,7 @@
  * passkey; the API records the access once it has checked the rules on-chain.
  */
 import { useQuery } from '@tanstack/react-query';
+import { bankAnchor } from './anchor';
 import { type AccountRow, api, chain, passkeyRoot, relay } from './client';
 
 export interface AccessPasskey {
@@ -45,10 +46,14 @@ export function scopeLabel(contract: string): string {
   if (contract === chain.contracts.token) return 'Payments and withdrawals';
   if (contract === chain.contracts.usdc) return 'Moving public money in';
   if (contract === chain.contracts.registry) return 'Warrants and votes';
+  if (contract === bankAnchor?.webAuthContract) return 'Bank transfers';
   return contract;
 }
 
-const short = (contract: string) => (contract === chain.contracts.token ? 'pay' : contract === chain.contracts.usdc ? 'usdc' : contract === chain.contracts.registry ? 'registry' : 'call');
+/** Access given before the organization's scope grew (bank transfers) lacks a rule; renewing adds it. */
+export const needsRenewal = (access: Access, member: AccessMember) => Boolean(member.access && access.scope.some((c) => member.access!.rules[c] === undefined));
+
+const short = (contract: string) => (contract === chain.contracts.token ? 'pay' : contract === chain.contracts.usdc ? 'usdc' : contract === chain.contracts.registry ? 'registry' : contract === bankAnchor?.webAuthContract ? 'bank' : 'call');
 const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const toB64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 

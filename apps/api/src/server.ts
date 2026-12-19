@@ -542,6 +542,8 @@ export async function buildServer(s: Services) {
     contract: z.string().regex(/^C[A-Z2-7]{55}$/),
     fn: z.string().regex(/^[a-z_][a-z0-9_]{0,31}$/),
     args: z.array(scval).max(16),
+    // A payment a bank anchor is waiting for: its transaction, and the account's token with that anchor.
+    anchor: z.object({ id: z.string().min(1).max(128), token: z.string().min(1).max(8192) }).optional(),
   });
 
   /** Simulates a call and returns the authorization entries to sign with a passkey. */

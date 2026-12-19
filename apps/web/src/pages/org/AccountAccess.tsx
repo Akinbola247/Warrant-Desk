@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { type AccessMember, giveAccess, removeAccess, scopeLabel, setUpReceiving, useAccess } from '../../lib/access';
+import { type AccessMember, giveAccess, needsRenewal, removeAccess, scopeLabel, setUpReceiving, useAccess } from '../../lib/access';
 import { plural } from '../../lib/format';
 import type { OrgContext } from '../../lib/useOrg';
 import { Await, Btn, Checks, Dialog, ErrorNote, Flow, Note, Table, Tag, Term, toast, useAction } from '../../ui/kit';
@@ -28,11 +28,13 @@ export function AccountAccess({ ctx }: { ctx: OrgContext }) {
   const act = useAction(async () => {
     const t = target!;
     setSteps([]);
-    if (t.op === 'give') await giveAccess(ctx.org.id, account, access.data!, t.member, eligible(t.member)[0], progress);
+    // Renewing keeps the passkey the access was given to.
+    const passkey = eligible(t.member).find((p) => p.credentialId === t.member.access?.credentialId) ?? eligible(t.member)[0];
+    if (t.op === 'give') await giveAccess(ctx.org.id, account, access.data!, t.member, passkey, progress);
     else await removeAccess(ctx.org.id, account, t.member, progress);
     await refresh();
     setTarget(null);
-    toast(t.op === 'give' ? `${t.member.name} can now sign` : `${t.member.name} can no longer sign`);
+    toast(t.op === 'give' ? (t.member.access ? `${t.member.name}’s access is renewed` : `${t.member.name} can now sign`) : `${t.member.name} can no longer sign`);
   });
   // The person's first passkey: the one their own account was created with.
   const mine = ctx.me.passkeys[0];
@@ -73,8 +75,8 @@ export function AccountAccess({ ctx }: { ctx: OrgContext }) {
                     key: m.userId,
                     cells: [
                       <><b>{m.name}</b>{m.userId === ctx.me.user.id && ' (you)'}</>, roleName(m.role), ROLE[m.role],
-                      m.creator ? <><Tag tone="ok">Yes</Tag> Created the account</> : m.access ? <Tag tone="ok">Yes</Tag> : !holds ? 'Members can’t sign' : <Tag tone="warn">{ready ? 'Not yet' : 'Passkey not set up'}</Tag>,
-                      !iCreated || m.creator ? '' : m.access ? <Btn sm onClick={() => ask(m, 'remove')}>Remove access</Btn>
+                      m.creator ? <><Tag tone="ok">Yes</Tag> Created the account</> : m.access ? (needsRenewal(a, m) ? <><Tag tone="warn">Yes</Tag> Not for bank transfers yet</> : <Tag tone="ok">Yes</Tag>) : !holds ? 'Members can’t sign' : <Tag tone="warn">{ready ? 'Not yet' : 'Passkey not set up'}</Tag>,
+                      !iCreated || m.creator ? '' : m.access ? <div className="acts">{needsRenewal(a, m) && ready && <Btn sm kind="pri" onClick={() => ask(m, 'give')}>Renew</Btn>}<Btn sm onClick={() => ask(m, 'remove')}>Remove access</Btn></div>
                         : holds && (ready ? <Btn sm first="signing" onClick={() => ask(m, 'give')}>Give access</Btn> : `Ask ${m.name.split(/\s+/)[0]} to open this page and set up their passkey`),
                     ],
                   };
@@ -82,8 +84,8 @@ export function AccountAccess({ ctx }: { ctx: OrgContext }) {
               />
               {target && (
                 <Dialog
-                  title={target.op === 'give' ? `Let ${target.member.name} sign?` : `Remove signing access for ${target.member.name}?`} onClose={close} busy={act.busy}
-                  footer={act.busy ? undefined : <><Btn onClick={close}>{target.op === 'give' ? 'Cancel' : 'Keep access'}</Btn><Btn kind={target.op === 'give' ? 'pri' : 'dng'} icon="finger" onClick={() => act.run()}>{act.error ? 'Try again' : target.op === 'give' ? 'Give access' : 'Remove access'}</Btn></>}
+                  title={target.op === 'give' ? (target.member.access ? `Renew ${target.member.name}’s access?` : `Let ${target.member.name} sign?`) : `Remove signing access for ${target.member.name}?`} onClose={close} busy={act.busy}
+                  footer={act.busy ? undefined : <><Btn onClick={close}>{target.op === 'give' ? 'Cancel' : 'Keep access'}</Btn><Btn kind={target.op === 'give' ? 'pri' : 'dng'} icon="finger" onClick={() => act.run()}>{act.error ? 'Try again' : target.op === 'give' ? (target.member.access ? 'Renew' : 'Give access') : 'Remove access'}</Btn></>}
                 >
                   {act.busy || act.error != null ? <Flow steps={steps} error={act.error} /> : target.op === 'give' ? (
                     <>
@@ -92,7 +94,7 @@ export function AccountAccess({ ctx }: { ctx: OrgContext }) {
                         business && ['warn', 'They will see the balance and every amount', 'Removing access later stops them from paying, not from reading.'],
                         ['ok', 'They cannot add or remove anyone', 'Only you can.'],
                       ]} />
-                      <p className="fine">Your device asks for your passkey {plural(prompts, 'time')}.</p>
+                      <p className="fine">Your device asks for your passkey {plural(target.member.access ? a.scope.filter((c) => target.member.access!.rules[c] === undefined).length + (business ? 1 : 0) : prompts, 'time')}.</p>
                     </>
                   ) : (
                     <>

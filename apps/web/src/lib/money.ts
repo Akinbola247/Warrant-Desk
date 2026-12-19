@@ -5,12 +5,12 @@ import { type AccountRow, cachedRoot } from './client';
 import { usdc } from './format';
 import { useCouncil, useDenyList } from './queries';
 import {
-  PAYMENTS_OPEN, STEP, type Wallet, activatePayments, deposit, isUnlocked, loadWallet, merge, movableIn, notePaymentsOpen, onChainAccount, publicUsdc, send, settledAs,
+  PAYMENTS_OPEN, STEP, type Wallet, activatePayments, deposit, isUnlocked, loadWallet, merge, movableIn, notePaymentsOpen, onChainAccount, payToAnchor, publicUsdc, send, settledAs,
   walletKeys, withdraw,
 } from './wallet';
 import { toast } from '../ui/kit';
 
-export type FlowKey = 'unlock' | 'turnon' | 'merge' | 'movein' | 'pay';
+export type FlowKey = 'unlock' | 'turnon' | 'merge' | 'movein' | 'pay' | 'bank';
 export interface FlowState { key: FlowKey; steps: string[]; busy: boolean; error?: unknown }
 /** Why this account cannot move money from here, if it cannot. */
 export type Hold = 'creating' | 'failed' | 'other' | 'council' | 'blocked' | null;
@@ -209,6 +209,31 @@ export function useMoney(account: AccountRow, canSign: boolean, opts: { autoMove
     }
   });
 
+  /**
+   * Pays a bank anchor that is waiting for a withdrawal: public USDC already
+   * in the account first, the rest out of the private balance, then one
+   * transfer to the anchor's address. Safe to run again after a failure: what
+   * was already taken out is public money in the account and is used first.
+   */
+  const payAnchor = (to: string, amount: bigint, anchor: { id: string; token: string }) => run('bank', async (p): Promise<Paid> => {
+    autoMove.current = false;
+    const w = wallet?.inSync ? wallet : await refresh();
+    if (!w) throw new Error('Your latest transactions are still settling. Try again in a minute.');
+    const pubNow = await publicUsdc(address);
+    const fromPrivate = amount > pubNow ? amount - pubNow : 0n;
+    if (fromPrivate > w.state.spend.v) throw new Error(`That is more than you have available (${usdc(w.state.spend.v + pubNow)}).`);
+    if (fromPrivate > 0n) {
+      const r = await withdraw(acct.current, w.state, address, fromPrivate, groupKey!, p);
+      p(STEP.wait);
+      await refresh((x) => x.state.spend.v === r.next.spend.v);
+    }
+    p(STEP.toBank);
+    const sent = await payToAnchor(acct.current, to, amount, anchor);
+    p(STEP.wait);
+    const after = await refresh();
+    return { tx: sent.hash, balance: after?.state.spend.v ?? w.state.spend.v - fromPrivate };
+  });
+
   const isOpen = open === true || Boolean(wallet?.registered);
   useEffect(() => {
     if (!autoMove.current || !wallet || hold || !groupKey || !isOpen || pub === null || running.current) return;
@@ -223,7 +248,7 @@ export function useMoney(account: AccountRow, canSign: boolean, opts: { autoMove
     /** The balance is being read without asking for anything. */
     opening: known && !wallet && !loadError,
     busy: Boolean(flow?.busy),
-    unlock, moveIn, add, turnOn, pay, refresh, groupKey,
+    unlock, moveIn, add, turnOn, pay, payAnchor, refresh, groupKey,
     reload: () => { setLoadError(null); refresh().catch(setLoadError); },
     clear: () => {
       if (!running.current) unsure.current = null;

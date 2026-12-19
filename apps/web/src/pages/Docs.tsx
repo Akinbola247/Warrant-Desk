@@ -2,6 +2,7 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { MAX_MB } from '../lib/documents';
+import { bankAnchor } from '../lib/anchor';
 import { chain } from '../lib/client';
 import { plural } from '../lib/format';
 import { useTiers } from '../lib/limits';
@@ -76,11 +77,25 @@ export default function Docs() {
       <>
         <Steps items={[
           ['Turn on private payments', 'On Home, choose Turn on. You do this once.'],
-          ['Add money', test ? 'Take 10 test USDC a day, or send USDC on Stellar to the address shown.' : 'Send USDC on Stellar to the address shown, from an exchange, an employer or another wallet.'],
+          ['Add money', `${test ? 'Take 10 test USDC a day, or send USDC on Stellar to the address shown.' : 'Send USDC on Stellar to the address shown, from an exchange, an employer or another wallet.'}${bankAnchor ? ' Or add it from a bank account.' : ''}`],
           ['Send', 'Enter the other person’s account address and an amount. Review it, then confirm with your passkey.'],
           ['Add what arrives to your balance', 'Money people send you is yours at once. Adding it to your balance takes one confirmation, and then you can spend it.'],
-          ['Withdraw', 'Send USDC out to a Stellar address that accepts it.'],
+          ['Withdraw', `Send USDC out to a Stellar address that accepts it${bankAnchor ? ', or to a bank account' : ''}.`],
         ]} />
+        {bankAnchor && (
+          <>
+            <h3>To and from a bank</h3>
+            <p>Under Add money and Withdraw, <b>A bank account</b> goes through {bankAnchor.name}, a Stellar anchor: a company that swaps bank money for USDC on Stellar and back. Your passkey signs you in to it, once a day. You enter the amount and your details on the anchor’s own page, in a window it opens, so Warrant Desk does not see them.</p>
+            <List items={[
+              <>Money from a bank arrives as ordinary USDC, and then moves into your private balance. Your passkey confirms that.</>,
+              <>To send money to a bank, fill in the anchor’s form, then confirm the payment to the anchor with your passkey. If part of it is in your private balance, it is taken out first, which takes one more confirmation.</>,
+              <>The anchor shows its fee on its page. Warrant Desk pays the network fees.</>,
+              <>The amounts are public, as with any money moved in or out, and they count toward your monthly limit.</>,
+              <>Home lists your bank transfers and where each one stands. A transfer to a bank that is still waiting for your payment has a Send it button there.</>,
+            ]} />
+            {test && <p className="fine">{bankAnchor.name} is run by the Stellar Development Foundation for testing. No real bank is involved, and it sends test USDC.</p>}
+          </>
+        )}
         <h3>Monthly limits</h3>
         <p>{tiers.open ? `Until you verify, you can move ${tiers.open} USDC in and ${tiers.open} USDC out each month.` : 'Until you verify, there is a monthly limit on moving money in and out.'} {tiers.verified ? `Once you are verified it is ${tiers.verified} USDC each way.` : 'Once you are verified there is no limit.'} Private payments never count.</p>
         <h3>Verifying your identity</h3>

@@ -7,6 +7,7 @@ import { useSeen } from '../../lib/seen';
 import { type OrgContext, useOrgContext } from '../../lib/useOrg';
 import { Btn, Failed, Head, Note, SetupList } from '../../ui/kit';
 import { Activity, HoldNote, MoneyDialogs, type MoneyDialog, MoneyLoading, MoneyPanel } from '../../ui/money';
+import { BankTransfers } from '../../ui/bank';
 import { NotFound } from '../../ui/shell';
 import { CreateAccount } from './CreateAccount';
 
@@ -53,6 +54,7 @@ function Money({ ctx, detail, account }: { ctx: OrgContext; detail: OrgDetail; a
       {live && m.hold !== 'council' && (
         <>
           <MoneyPanel m={m} show={show} verified={verified} verifyTo={`/org/${ctx.org.id}?tab=verify`} canVerify={business && ctx.isAdmin} />
+          {ctx.canSign && <BankTransfers m={m} onResume={(id) => show(`bankout:${id}`)} />}
           <Activity m={m} show={show}>Payments and payroll from this account will be listed here.</Activity>
         </>
       )}

@@ -13,7 +13,7 @@
  * recording it only once they are gone, so its view follows the account.
  */
 import { Contract, rpc, scValToNative, type xdr } from '@stellar/stellar-sdk';
-import { passkeyKeyData, read } from '@warrant-desk/chain';
+import { anchorFor, passkeyKeyData, read } from '@warrant-desk/chain';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
 import { uncompressedFromCose } from './accounts.js';
@@ -23,9 +23,13 @@ export type OrgKind = 'business' | 'authority' | 'custodian' | 'operator';
 /** The contracts an officer's rules cover, by organization kind. */
 export function scopeFor(kind: OrgKind, chain: Config['chain']): string[] {
   // Businesses hold and pay a confidential balance: the token, and USDC for
-  // deposits (the token moves USDC from the account). Everyone else acts on
-  // the registry: authorities file, custodians vote.
-  return kind === 'business' ? [chain.contracts.token, chain.contracts.usdc] : [chain.contracts.registry];
+  // deposits (the token moves USDC from the account) and payments to a bank
+  // anchor; and the anchor's sign-in contract, so an officer can start a bank
+  // transfer. Everyone else acts on the registry: authorities file, custodians vote.
+  const anchor = anchorFor(chain.networkPassphrase);
+  return kind === 'business'
+    ? [chain.contracts.token, chain.contracts.usdc, ...(anchor ? [anchor.webAuthContract] : [])]
+    : [chain.contracts.registry];
 }
 
 /** The account key data of a passkey, as the account stores it in a signer. */

@@ -59,3 +59,31 @@ export function deployment(name = process.env.WD_NETWORK ?? 'testnet'): Deployme
   if (!d) throw new Error(`unknown network ${name}`);
   return d;
 }
+
+/** The anchor a deployment works with. */
+export interface AnchorConfig {
+  /** Home domain, where `/.well-known/stellar.toml` lives. */
+  domain: string;
+  /** What people see. */
+  name: string;
+  /** The anchor's SEP-45 web-auth contract, so officers' rules can cover it. */
+  webAuthContract: string;
+  /** Classic USDC issuer the anchor pays out (Circle's on each network). */
+  usdcIssuer: string;
+}
+
+const TESTNET = 'Test SDF Network ; September 2015';
+
+/**
+ * The anchor for a network. Stellar testnet has SDF's test anchor, which pays
+ * Circle's testnet USDC; there is no default on other networks.
+ */
+export function anchorFor(networkPassphrase: string): AnchorConfig | null {
+  if (networkPassphrase !== TESTNET) return null;
+  return {
+    domain: 'testanchor.stellar.org',
+    name: 'Stellar test anchor',
+    webAuthContract: 'CD3LA6RKF5D2FN2R2L57MWXLBRSEWWENE74YBEFZSSGNJRJGICFGQXMX',
+    usdcIssuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+  };
+}
