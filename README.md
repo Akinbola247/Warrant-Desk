@@ -133,7 +133,7 @@ Open [warrant-desk.fly.dev](https://warrant-desk.fly.dev).
 2. **Sign up** with your email and a passkey. The code arrives by email.
 3. **Turn on private payments** on Home. Your browser makes the first proof, and 10 test USDC are added; your passkey is asked three times. After that, *Get test USDC* gives 10 more once a day.
 4. **Use the confidential wallet.** Pay another account, and withdraw. The amounts you send are encrypted on-chain: look the transaction up on stellar.expert and you see commitments, not the amount.
-5. **Identity, optional.** The live site verifies people with Self from a real electronic passport (the kind with a chip), scanned with the Self app on a phone that has NFC. Self shares only that you are 18 or over and not sanctioned, and the passport's country; never your name, number or photo. Each check costs the operator Self credits, and the site runs on Stellar's test network. You do not need it: everything works without it except lifting the monthly limit, and on your own machine the compliance desk (you) verifies people instead.
+5. **Identity.** The live site verifies people with Self from a real electronic passport (the kind with a chip), scanned with the Self app on a phone that has NFC. Self shares only that you are 18 or over and not sanctioned, and the passport's country; never your name, number or photo. Each check costs the operator Self credits, and the site runs on Stellar's test network. Verifying lifts the monthly limit. On your own machine the compliance desk (you) verifies people instead.
 
 You can set up a business of your own on the live site straight away: **Add an organization → Set up a business**. Authorities and custodians apply from a verified account, and the operator checks each application before it joins, so to try those roles quickly, use Option B.
 
@@ -231,7 +231,7 @@ scripts/council-local.sh seat --owner operator@example.org --country GB \
 
 - **A person:** sign up at http://localhost:5179/signup (the code is in the mail catcher). On Home, **Turn on** private payments, which also adds 10 test USDC, then send or withdraw some.
 - **Identity:** **Identity → Ask Warrant Desk to verify me**. As the operator, approve them under **Organizations → People to check**. Another member of staff must do this: nobody can approve themselves. That sends the verification, with its country, to the policy contract.
-- **A business:** as any signed-in person, **Add an organization → Set up a business**. You own it straight away, and payroll works at once. Optionally, send its registration details and a certificate from its **Verification** tab, and as the operator check them under **Businesses to check**; that removes its monthly limit. The operator can still add a business and invite its owner instead.
+- **A business:** as any signed-in person, **Add an organization → Set up a business**. You own it straight away, and payroll works at once. To lift its monthly limit, send its registration details and a certificate from its **Verification** tab, and as the operator check them under **Businesses to check**; that removes its monthly limit. The operator can still add a business and invite its owner instead.
 - **An application:** as any signed-in person, **Add an organization → Apply as an authority** (or a custodian). Fill in the organization, save, add a paper, and send it. As the operator, open **Organizations → Applications**, read the papers and approve, ask for a correction or decline. Approving puts the organization in the applicant's account, and an authority's papers are already attached when you propose it to the custodians. Another member of staff must decide: nobody decides their own application.
 
 #### 7. A warrant, end to end
@@ -276,7 +276,7 @@ With `SELF_API_KEY`, `SELF_FLOW_ID` and `SELF_WEBHOOK_SECRET` in `apps/api/.env`
 | Party | What they do | How they are onboarded |
 |---|---|---|
 | **Holder** (person) | Holds and sends confidential USDC; sees every warrant about their account | Signs up with email and a passkey; may verify once with Self (a zero-knowledge proof from their passport or ID card chip), or with the compliance desk on a server without Self |
-| **Business** | Pays salaries and suppliers confidentially | Anyone signed in sets one up, owns it and can run payroll straight away. Verifying is optional: the compliance desk checks the registration, and that removes the monthly limit. The operator can also add one and invite its owner |
+| **Business** | Pays salaries and suppliers confidentially | Anyone signed in sets one up, owns it and can run payroll straight away. The compliance desk checks its registration, which removes the monthly limit. The operator can also add one and invite its owner |
 | **Authority** (tax authority, financial regulator, court) | Files warrants within its jurisdiction and receives disclosures | Applies with its papers, or is invited by the operator. The operator approves the application; then 2 of 3 custodians accredit it on-chain after a timelock |
 | **Custodian** | Holds one share of the auditor key, runs a node, votes on warrants and governance | Applies with its papers, or is invited by the operator. Seated by the operator; at least two of three must be independent of it |
 | **Operator** | Runs onboarding, identity verification, the archive and the relayer; proposes changes | Holds the registry's operator role and the policy's KYC and compliance roles |
@@ -550,7 +550,7 @@ React, Vite and TanStack Query, against the API only. There is no local or sampl
 
 1. They enter their email, their name and a 6-digit code, then create a passkey. The name can be corrected until Self approves the identity; after that it cannot be changed.
 2. The API derives the account address from the passkey with the factory formula and records it as `pending`. The relayer calls `factory.create(0, key)`, and the account is live a few seconds later.
-3. Optionally, they verify with Self: the app reads their passport or ID card chip and proves they are 18 or over and not on a sanctions list, revealing only the issuing country. On the signed result, the API calls `wd-policy.set_verified(account, person, full, country)`. On a server without Self, the compliance desk approves them instead and the API makes the same call.
+3. They verify with Self: the app reads their passport or ID card chip and proves they are 18 or over and not on a sanctions list, revealing only the issuing country. On the signed result, the API calls `wd-policy.set_verified(account, person, full, country)`. On a server without Self, the compliance desk approves them instead and the API makes the same call.
 4. In the browser, a passkey PRF evaluation gives a 32-byte root secret. From it, `sk = HKDF(root, "spending-key/v2/<token>/<account>")` and `vk = Poseidon2(VK, sk, addr(token))`. The account registers `Y = sk·H` and `PVK = vk·H` with a register proof. The token records the council's key as its auditor.
 
 The spending key is bound to the account as well as the token, so one person's personal and organization accounts register unrelated keys and cannot be linked on-chain.

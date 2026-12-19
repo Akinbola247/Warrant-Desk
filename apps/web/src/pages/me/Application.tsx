@@ -106,7 +106,7 @@ function ApplicationForm({ a, me, initialKind }: { a?: MyApplication; me: Me; in
       {a?.status === 'correction' && (
         <Note tone="warn" title="Warrant Desk asks for one correction">“{a.message}” Change what is needed below, then send it again.</Note>
       )}
-      {!verified && <Note tone="info" title="Verifying your own identity is optional" action={<Btn sm to="/verify">Verify</Btn>}>You can apply without it. Warrant Desk sees whether you did when it checks the application.</Note>}
+      {!verified && <Note tone="info" title="Your identity is not verified yet" action={<Btn sm to="/verify">Verify</Btn>}>Warrant Desk sees whether you did when it checks the application. Verifying also removes the monthly limit on your personal account.</Note>}
 
       {!a && (
         <Options label="Kind of organization" value={kind} onChange={setKind} options={[

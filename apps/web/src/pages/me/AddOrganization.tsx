@@ -30,7 +30,7 @@ function BusinessSetup({ onClose }: { onClose: () => void }) {
         <Checks items={[
           ['ok', 'The business is created, with you as owner', 'It opens on its Money page.'],
           ['todo', 'Create its account and turn on private payments', 'Your passkey signs. You can pay and be paid from then on, up to the monthly limit for businesses that are not verified.'],
-          ['todo', 'Send the business details when you are ready', 'Optional. Registration number, register and address. Once Warrant Desk checks them, the monthly limit goes.'],
+          ['todo', 'Send the business details when you are ready', 'Registration number, register and address. Once Warrant Desk checks them, the monthly limit goes.'],
           ['todo', 'Invite your officers', 'They sign with their own accounts. You can require two people for each payment.'],
         ]} />
         <Note tone="info" title="Only someone who can act for this business should set it up">Warrant Desk checks this when the business details arrive, and may close a business that is not genuine.</Note>
@@ -82,7 +82,7 @@ export default function AddOrganization() {
           <Btn onClick={() => navigate('/applications/new?kind=custodian')}>Apply as a custodian</Btn>
         </section>
       </div>
-      {!verified && <Note tone="info" title="Verifying your own identity is optional" action={<Btn sm to="/verify">Verify</Btn>}>You can set up a business or apply without it. It removes the monthly limit on your personal account, and Warrant Desk sees it when it checks an application.</Note>}
+      {!verified && <Note tone="info" title="Your identity is not verified yet" action={<Btn sm to="/verify">Verify</Btn>}>Verifying removes the monthly limit on your personal account, and Warrant Desk sees it when it checks an application.</Note>}
 
       {list.length > 0 && (
         <Sec title="Your applications" sub="Warrant Desk emails you whenever one changes.">

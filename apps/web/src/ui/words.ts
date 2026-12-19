@@ -83,7 +83,7 @@ export const TOURS: Record<string, TourStep[]> = {
   ],
   business: [
     ['ws', 'Two accounts, one sign-in', 'Switch between your own account and this business. Their money never mixes.'],
-    ['setup', 'What is left to do', 'Each line says who does it. Sending the business details is optional: once Warrant Desk checks them, the monthly limit goes.'],
+    ['setup', 'What is left to do', 'Each line says who does it. Once Warrant Desk checks the business details, the monthly limit goes.'],
     ['balance', 'What the business can send', 'People without signing access see this page but not the amounts.'],
     ['nav-payroll', 'Payroll', 'Upload one list and pay everyone. Each person sees only their own amount.'],
     ['nav-organization', 'Your people', 'Invite colleagues here, then choose who can sign payments.'],

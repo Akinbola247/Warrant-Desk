@@ -63,7 +63,7 @@ function Account({ me, account }: { me: Me; account: AccountRow }) {
               title: 'Send your first payment', done: sent, body: test ? 'Try a small amount. It is test money.' : 'Try a small amount first.',
               action: m.on && !waiting && (m.wallet ? <Btn sm kind="pri" first="send" disabled={m.busy} onClick={() => show('send')}>Send</Btn> : !m.opening && <Btn sm disabled={m.busy} onClick={m.unlock}>Show balance first</Btn>),
             },
-            { title: 'Verify your identity', done: verified, body: `Optional. ${limit} ${me.verification.method === 'desk' ? 'A person at Warrant Desk checks your passport or ID card.' : 'About 2 minutes with your passport or ID card.'}`, action: <Btn sm to="/verify">Verify</Btn> },
+            { title: 'Verify your identity', done: verified, body: `${limit} ${me.verification.method === 'desk' ? 'A person at Warrant Desk checks your passport or ID card.' : 'About 2 minutes with your passport or ID card.'}`, action: <Btn sm to="/verify">Verify</Btn> },
           ]}
         />
       )}

@@ -75,7 +75,7 @@ function Verification({ ctx, d }: { ctx: OrgContext; d: OrgDetail }) {
   return (
     <>
       {v.status === 'retry' && <Note tone="warn" title="One correction is needed">{v.reason ? `Warrant Desk wrote: “${v.reason}”` : 'Check the details and send them again.'}</Note>}
-      <p>Optional. It removes the monthly limit on moving money in and out. Approved authorities in the country it is registered in can then file warrants about its account.</p>
+      <p>Verifying the business removes the monthly limit on moving money in and out. Approved authorities in the country it is registered in can then file warrants about its account.</p>
       {!ctx.isAdmin ? <Note title="An owner or admin sends the details">You can see the result here.</Note> : (
         <>
           <BusinessForm orgId={ctx.org.id} initial={b} />

@@ -247,7 +247,7 @@ export default function Landing() {
               ...helpQuestions(tiers),
               ['Will I be told if someone asks about me?', 'Usually as soon as the warrant is filed, in the app and by email. Some authorities may delay that notice for a limited time. The rules by country say which.'],
               ['What does it cost?', `Warrant Desk pays the network fee for each payment.${test ? ' Today it runs on a test network with test money.' : ''}`],
-              ['What do I need to start?', 'A name, an email and a device with a fingerprint, face or screen lock. Verifying your identity is optional, and needs a passport or ID card with a chip.'],
+              ['What do I need to start?', 'A name, an email and a device with a fingerprint, face or screen lock. To remove the monthly limit, verify your identity with a passport or ID card with a chip.'],
             ].map(([q, a]) => <details key={q}><summary>{q}</summary><p>{a}</p></details>)}
           </div>
         </section>

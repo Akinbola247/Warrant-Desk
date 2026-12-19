@@ -99,7 +99,7 @@ export default function Docs() {
         <h3>Monthly limits</h3>
         <p>{tiers.open ? `Until you verify, you can move ${tiers.open} USDC in and ${tiers.open} USDC out each month.` : 'Until you verify, there is a monthly limit on moving money in and out.'} {tiers.verified ? `Once you are verified it is ${tiers.verified} USDC each way.` : 'Once you are verified there is no limit.'} Private payments never count.</p>
         <h3>Verifying your identity</h3>
-        <p>This is optional. You use the Self app and a passport or ID card with a chip. We learn that you are 18 or over, that you are not on a sanctions list, and which country issued the document. We do not receive your name, document number or photo from it. Once you are verified, only approved authorities in that country can file warrants about your account. An account that is not verified has no country on record, so any approved authority can file about it. Either way, two custodians must approve before anything is shown.</p>
+        <p>You use the Self app and a passport or ID card with a chip. We learn that you are 18 or over, that you are not on a sanctions list, and which country issued the document. We do not receive your name, document number or photo from it. Once you are verified, only approved authorities in that country can file warrants about your account. An account that is not verified has no country on record, so any approved authority can file about it. Either way, two custodians must approve before anything is shown.</p>
       </>
     ) },
     { id: 'privacy', title: 'What is private', body: (

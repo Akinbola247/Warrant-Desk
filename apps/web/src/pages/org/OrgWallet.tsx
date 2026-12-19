@@ -24,7 +24,7 @@ function Setup({ ctx, detail, on, turnOn, onHide }: { ctx: OrgContext; detail: O
     { title: 'Turn on private payments', body: 'Lets people pay the business, and lets it pay them.', done: on === true, waiting: !turnOn || on === null, action: on === false && turnOn && <Btn sm kind="pri" onClick={turnOn}>Turn on</Btn> },
     {
       title: 'Send the business details', done, waiting: v.status === 'pending',
-      body: v.status === 'pending' ? 'Sent. Warrant Desk is checking them. We will email you.' : v.status === 'retry' ? 'One correction is needed. Open it to see what Warrant Desk wrote.' : 'Optional. Registration number, register and address. It removes the monthly limit on moving money in and out.',
+      body: v.status === 'pending' ? 'Sent. Warrant Desk is checking them. We will email you.' : v.status === 'retry' ? 'One correction is needed. Open it to see what Warrant Desk wrote.' : 'Registration number, register and address. Once Warrant Desk checks them, the monthly limit on moving money in and out goes.',
       action: v.status !== 'pending' && <Btn sm to={`${base}?tab=verify`}>{v.status === 'retry' ? 'Correct it' : 'Add details'}</Btn>,
     },
     { title: 'Choose who else can sign', body: 'Optional. Officers need signing access before they can pay or run payroll.', done: signers > 1, action: <Btn sm to={`${base}?tab=signing`}>Choose</Btn> },

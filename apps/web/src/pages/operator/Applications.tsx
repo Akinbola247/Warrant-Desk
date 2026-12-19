@@ -100,7 +100,7 @@ export default function ApplicationReview() {
             <Checks items={[
               id_.status === 'approved'
                 ? ['ok', 'Identity verified', `${id_.by === 'desk' ? 'By the compliance desk' : 'Through Self'}${id_.at ? ` on ${date(id_.at)}` : ''}${id_.country ? `, country ${countryName(id_.country)}` : ''}`]
-                : ['todo', 'Identity not verified', 'Optional. Judge the application on its papers.'],
+                : ['todo', 'Identity not verified', 'Judge the application on its papers.'],
               a.workEmail
                 ? (a.applicant.emailMatchesSite ? ['ok', "Work email is at the website's domain"] : ['warn', "Work email is not at the website's domain", a.website ? 'Check that they work there.' : 'No website was given to compare.'])
                 : ['todo', 'No work email given'],
