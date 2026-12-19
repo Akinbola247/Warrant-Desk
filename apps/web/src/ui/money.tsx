@@ -35,11 +35,12 @@ export function HoldNote({ m }: { m: Money }) {
   }
 }
 
-export function MoneyPanel({ m, show, verified, verifyTo, canVerify = true }: { m: Money; show: (d: MoneyDialog) => void; verified: boolean; verifyTo: string; canVerify?: boolean }) {
+/** `waiting`: a payment from the account waits for approval, and nothing else may change the balance meanwhile. */
+export function MoneyPanel({ m, show, verified, verifyTo, canVerify = true, waiting = false }: { m: Money; show: (d: MoneyDialog) => void; verified: boolean; verifyTo: string; canVerify?: boolean; waiting?: boolean }) {
   const { wallet, pub } = m;
   const month = useMonth(m.account.address).data;
   const tiers = useTiers();
-  const stopped = m.hold !== null || m.busy;
+  const stopped = m.hold !== null || m.busy || waiting;
   const addBtn = m.hold !== 'blocked' && <Btn icon="plus" tour="add" onClick={() => show('add')}>Add money</Btn>;
   const arrived = wallet?.state.receive.v ?? 0n;
   const width = (v: bigint) => (month?.limit ? `${Math.min(100, Number((v * 100n) / month.limit))}%` : '0%');
@@ -51,6 +52,7 @@ export function MoneyPanel({ m, show, verified, verifyTo, canVerify = true }: { 
           <>
             <p className="big">{usdcPlain(wallet.state.spend.v)} <small>USDC</small></p>
             {!wallet.inSync && <p className="fine">Catching up with the latest transactions…</p>}
+            {waiting && <p className="fine">A payment from this account is waiting for approval. Sending, withdrawing and moving money in carry on once it is approved or cancelled.</p>}
             <div className="acts" data-tour="actions">
               <Btn kind="pri" icon="out" first="send" disabled={stopped || !m.on} onClick={() => show('send')}>Send</Btn>
               {addBtn}
@@ -90,7 +92,7 @@ export function MoneyPanel({ m, show, verified, verifyTo, canVerify = true }: { 
         )}
         {pub !== null && pub > 0n && (
           <div className="pend">
-            <div><b>{usdc(pub)} of <Term k="public">public money</Term></b><span>It came in from outside. Anyone can see this amount until you move it in.{!wallet && m.canSign && !m.hold && ' Show your balance first.'}</span></div>
+            <div><b>{usdc(pub)} of <Term k="public">public money</Term></b><span>{waiting ? 'Kept here while a payment waits for approval.' : 'It came in from outside. Anyone can see this amount until you move it in.'}{!wallet && m.canSign && !m.hold && !waiting && ' Show your balance first.'}</span></div>
             {m.canSign && m.hold !== 'blocked' && (
               m.on === false ? <Btn sm disabled={stopped} onClick={() => show('turnon')}>Turn on payments</Btn>
                 : <div className="acts"><Btn sm first="movein" disabled={stopped || !wallet || !m.on} onClick={() => m.moveIn()}>Move it in</Btn><Btn sm disabled={stopped || !wallet || !m.on} onClick={() => show('part')}>Move part</Btn></div>

@@ -39,7 +39,8 @@ function Money({ ctx, detail, account }: { ctx: OrgContext; detail: OrgDetail; a
   const team = business && ctx.org.role !== 'member';
   const requests = useRequests(ctx.org.id, team);
   // While a payment waits for approval, the balance must stay as it was proved against.
-  const m = useMoney(account, ctx.canSign, { paused: team && (requests.isPending || Boolean(requests.data?.approvals.some(isOpenPayment))) });
+  const waiting = team && Boolean(requests.data?.approvals.some(isOpenPayment));
+  const m = useMoney(account, ctx.canSign, { paused: waiting || (team && requests.isPending) });
   const [open, show] = useState<MoneyDialog>(null);
   const [seen, mark] = useSeen(ctx.me.user.id);
   const key = `hide-setup-${ctx.org.id}`;
@@ -59,7 +60,7 @@ function Money({ ctx, detail, account }: { ctx: OrgContext; detail: OrgDetail; a
       {live && m.hold !== 'council' && (
         <>
           {team && <Requests orgId={ctx.org.id} account={account} m={m} kinds={['pay', 'withdraw', 'bank', 'payroll']} canSign={ctx.canSign} />}
-          <MoneyPanel m={m} show={show} verified={verified} verifyTo={`/org/${ctx.org.id}?tab=verify`} canVerify={business && ctx.isAdmin} />
+          <MoneyPanel m={m} show={show} verified={verified} verifyTo={`/org/${ctx.org.id}?tab=verify`} canVerify={business && ctx.isAdmin} waiting={waiting} />
           {ctx.canSign && <BankTransfers m={m} onResume={(id) => show(`bankout:${id}`)} />}
           <Activity m={m} show={show}>Payments and payroll from this account will be listed here.</Activity>
         </>
