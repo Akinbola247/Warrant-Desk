@@ -42,6 +42,7 @@ const NAMES: Record<string, string> = {
   token: 'Confidential USDC',
   webauthnVerifier: 'Passkey verifier',
   accountFactory: 'Account factory',
+  team: 'Team policy (officers and approvals)',
 };
 const nameOf = (key: string) => NAMES[key] ?? key;
 
