@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  type Access, type AccessMember, giveAccess, giveTeamAccess, isOlderAccess, needsRenewal, removeAccess, removeTeamAccess, scopeLabel, setUpReceiving, useAccess,
+  type Access, type AccessMember, type Outcome, changesNeedApproval, giveAccess, giveTeamAccess, isOlderAccess, needsRenewal, removeAccess, removeTeamAccess, scopeLabel, setThreshold,
+  setUpReceiving, twoPeopleBlocker, useAccess,
 } from '../../lib/access';
 import { plural } from '../../lib/format';
 import { type LedgerClock, dateOfLedger, endOfDayLedger, useLedgerClock } from '../../lib/ledgers';
 import type { OrgContext } from '../../lib/useOrg';
-import { Await, Btn, Checks, Dialog, ErrorNote, Flow, Note, Options, Table, Tag, Term, TextField, toast, useAction } from '../../ui/kit';
+import { Await, Btn, Checks, Dialog, ErrorNote, Flow, Note, Options, Sec, Table, Tag, Term, TextField, toast, useAction } from '../../ui/kit';
+import { Requests } from '../../ui/requests';
 import { ROLE, roleName } from './OrgPage';
 
 const CAN_HOLD = ['owner', 'admin', 'officer'];
@@ -50,28 +52,42 @@ export function AccountAccess({ ctx }: { ctx: OrgContext }) {
   const ready = (a: Access, m: AccessMember) =>
     onTeam(a, m) ? Boolean(m.personal && teamPasskey(m)?.keyData && (!business || teamPasskey(m)?.sealingKey)) : eligible(m).length > 0;
   const tomorrow = isoDay(new Date(Date.now() + 86_400_000));
+  const ledger = clock?.sequence ?? 0;
+  const [thresholdSteps, setThresholdSteps] = useState<string[]>([]);
+  const threshold = useAction(async (people: number) => {
+    setThresholdSteps([]);
+    const out = await setThreshold(account, access.data!, people, (s) => setThresholdSteps((p) => [...p, s]), ledger);
+    await Promise.all([refresh(), qc.invalidateQueries({ queryKey: ['approvals'] })]);
+    toast(out === 'asked' ? 'Sent for approval. It changes once another officer approves it.' : people > 1 ? 'Payments now need two people' : 'One person can pay alone again');
+  });
   const until = ends === 'date' && day && clock ? endOfDayLedger(clock, day) : null;
 
   const act = useAction(async () => {
     const t = target!;
     const a = access.data!;
     setSteps([]);
+    let outcome: Outcome = 'done';
     if (t.op === 'give') {
       if (onTeam(a, t.member)) {
         if (ends === 'date' && !until) throw new Error('Choose the last day of their access.');
-        await giveTeamAccess(ctx.org.id, account, a, t.member, until, progress);
+        outcome = await giveTeamAccess(ctx.org.id, account, a, t.member, until, progress, ledger);
       } else {
         // Renewing access given the earlier way keeps the passkey it was given to.
         const passkey = eligible(t.member).find((p) => p.credentialId === t.member.access?.credentialId) ?? eligible(t.member)[0];
         await giveAccess(ctx.org.id, account, a, t.member, passkey, progress);
       }
     } else if (t.member.access?.member) {
-      await removeTeamAccess(ctx.org.id, account, a, t.member, progress);
+      outcome = await removeTeamAccess(ctx.org.id, account, a, t.member, progress, ledger);
     } else {
       await removeAccess(ctx.org.id, account, t.member, progress);
     }
     await refresh();
     setTarget(null);
+    if (outcome === 'asked') {
+      await qc.invalidateQueries({ queryKey: ['approvals'] });
+      toast('Sent for approval. It is made once another officer approves it.');
+      return;
+    }
     toast(t.op === 'remove' ? `${t.member.name} can no longer sign` : t.member.access ? `${t.member.name}’s access is updated` : `${t.member.name} can now sign`);
   });
   // The passkey that opens the person's own account.
@@ -152,6 +168,35 @@ export function AccountAccess({ ctx }: { ctx: OrgContext }) {
                   };
                 })}
               />
+              {a.teams && business && a.team && (() => {
+                const two = a.team.threshold > 1;
+                const blocker = two ? null : twoPeopleBlocker(a, ledger);
+                return (
+                  <Sec title="Approvals for payments" sub={two ? 'Each payment needs two people: one asks, another approves with their own passkey.' : 'Anyone with signing access can pay alone.'}>
+                    {two ? (
+                      <Checks items={[
+                        ['ok', 'Payments, payroll and bank withdrawals wait for a second person', 'Whoever asks signs first; the payment is sent the moment someone else approves it. Moving money in, and between this account’s own balances, needs one person.'],
+                        ['ok', 'Changes to who has access need two people too', `${a.members.find((m) => m.creator)?.name ?? 'The person who created the account'} asks, and another officer approves.`],
+                        ['warn', 'A request waits up to about a week', 'After that it expires and has to be asked again. While a payment waits, other payments from the account wait too.'],
+                      ]} />
+                    ) : (
+                      <p>With two people, nobody can pay from {ctx.org.legal_name} alone, including you. Each officer approves with their own passkey, and approvers see the recipient and amount before they sign.</p>
+                    )}
+                    {iCreated && (
+                      <>
+                        {blocker && <p className="fine">{blocker}</p>}
+                        {(threshold.busy || threshold.error != null) && <Flow steps={thresholdSteps} error={threshold.error} />}
+                        <div className="acts">
+                          {two ? <Btn icon="finger" busy={threshold.busy} onClick={() => threshold.run(1)}>Let one person pay alone</Btn>
+                            : <Btn kind="pri" icon="finger" busy={threshold.busy} disabled={Boolean(blocker)} onClick={() => threshold.run(2)}>Require two people</Btn>}
+                        </div>
+                        {two && <p className="fine">Going back to one person also needs another officer’s approval.</p>}
+                      </>
+                    )}
+                  </Sec>
+                );
+              })()}
+              {a.teams && a.team && <Requests orgId={ctx.org.id} account={account} kinds={['team']} canSign={ctx.canSign} />}
               {target && (() => {
                 const m = target.member;
                 const team = onTeam(a, m);
@@ -195,10 +240,11 @@ export function AccountAccess({ ctx }: { ctx: OrgContext }) {
                           ]} />
                         )}
                         <p className="fine">Your device asks for your passkey {plural(prompts(a, m), 'time')}.</p>
+                        {team && changesNeedApproval(a, ledger) && <Note tone="info" title="This waits for another officer">Changes to who has access need two people. Once you confirm, another officer approves it on this page.</Note>}
                       </>
                     ) : (
                       <>
-                        <p>They can no longer {business ? 'send, withdraw or run payroll' : 'act for the organization'}. This takes effect at once.</p>
+                        <p>They can no longer {business ? 'send, withdraw or run payroll' : 'act for the organization'}. {team && changesNeedApproval(a, ledger) ? 'This takes effect once another officer approves it.' : 'This takes effect at once.'}</p>
                         {business && <Note tone="warn" title="They may still be able to read the balance">Someone who has had access to a business account keeps the ability to read its amounts. To stop that too, the business would need a new account.</Note>}
                       </>
                     )}

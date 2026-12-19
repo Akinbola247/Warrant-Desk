@@ -12,6 +12,7 @@ import { chain } from '../lib/client';
 import { dateTime, usdc } from '../lib/format';
 import { useMonth } from '../lib/limits';
 import type { Money } from '../lib/money';
+import { useRequests } from '../lib/requests';
 import { STEP, WITHDRAW_PLAN } from '../lib/wallet';
 import { Btn, Checks, Dialog, ErrorNote, Flow, KV, Lnk, Note, Sec, Table, Tag, Track, TxLink, type TrackStep, useAction } from './kit';
 
@@ -59,6 +60,7 @@ export function BankDialog({ m, kind, resume, onClose }: { m: Money; kind: BankK
   const [opened, setOpened] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [paid, setPaid] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState<string | null>(null);
   const [moved, setMoved] = useState(false);
   const [follow, setFollow] = useState<unknown>(null);
   const popup = useRef<Window | null>(null);
@@ -125,7 +127,8 @@ export function BankDialog({ m, kind, resume, onClose }: { m: Money; kind: BankK
     const token = storedToken(m.account.address);
     if (!token) throw new Error(`Sign in to ${NAME} again: open this transfer from the list below.`);
     const r = await m.payAnchor(withdrawDestination(t), await stroops(t.amount_in), { id: t.id, token });
-    if (r) setPaid(r.tx ?? 'sent');
+    if (r?.waiting) setWaiting(r.waiting.message);
+    else if (r) setPaid(r.tx ?? 'sent');
   };
   const payAction = useAction(pay);
 
@@ -176,7 +179,10 @@ export function BankDialog({ m, kind, resume, onClose }: { m: Money; kind: BankK
             ) : <Note tone="info" title={`Next: ${NAME}’s form`}>It opens in a small window of its own.</Note>
           ) : <Note tone="info" title="The form was not finished">Start a new transfer to try again.</Note>
         ) : null}
-        {!deposit && st === 'pending_user_transfer_start' && !paid && (
+        {!deposit && st === 'pending_user_transfer_start' && waiting && (
+          <Note tone="info" title="Waiting for approval">{waiting} Nothing has been paid to {NAME} yet. Once approved, Warrant Desk pays it, and {NAME} carries on with the transfer. You can close this window.</Note>
+        )}
+        {!deposit && st === 'pending_user_transfer_start' && !paid && !waiting && (
           <>
             <KV rows={[
               ['Send to the anchor', <b>{amountText(t?.amount_in)}</b>],
@@ -214,7 +220,7 @@ export function BankDialog({ m, kind, resume, onClose }: { m: Money; kind: BankK
   if (busy) footer = undefined;
   else if (!started) footer = <><Btn onClick={onClose}>Cancel</Btn><Btn kind="pri" icon={storedToken(m.account.address) ? undefined : 'finger'} disabled={limits?.enabled === false} onClick={() => begin.run()}>{begin.error ? 'Try again' : 'Continue'}</Btn></>;
   else if (started.url && (st === 'incomplete' || !t) && !opened) footer = <><Btn onClick={onClose}>Cancel</Btn><Btn kind="pri" icon="out" onClick={openForm}>Open {NAME}’s form</Btn></>;
-  else if (!deposit && st === 'pending_user_transfer_start' && !paid) footer = <><Btn onClick={onClose}>Later</Btn><Btn kind="pri" icon="finger" disabled={spend === null || short || overLimit} onClick={() => payAction.run()}>{payAction.error ? 'Try again' : `Send ${amountText(t?.amount_in)}`}</Btn></>;
+  else if (!deposit && st === 'pending_user_transfer_start' && !paid && !waiting) footer = <><Btn onClick={onClose}>Later</Btn><Btn kind="pri" icon="finger" disabled={spend === null || short || overLimit} onClick={() => payAction.run()}>{payAction.error ? 'Try again' : `Send ${amountText(t?.amount_in)}`}</Btn></>;
   else footer = <Btn kind={finished || moved ? 'pri' : 'sec'} onClick={onClose}>{finished || moved ? 'Done' : 'Close'}</Btn>;
 
   return <Dialog side title={title} sub={`Through ${NAME}`} onClose={onClose} busy={busy} footer={footer}>{body}</Dialog>;
@@ -230,18 +236,21 @@ export function BankTransfers({ m, onResume }: { m: Money; onResume: (id: string
     refetchInterval: (query) => (query.state.data?.some((t) => !isFinal(t) && t.status !== 'incomplete') ? 10_000 : false),
   });
   const list = (q.data ?? []).filter((t) => t.status !== 'incomplete');
+  // A withdrawal whose payment already waits for another officer's approval.
+  const requests = useRequests(m.account.org_id ?? '', Boolean(m.account.org_id) && list.length > 0);
+  const approving = new Set((requests.data?.approvals ?? []).filter((r) => r.status === 'waiting' || r.status === 'sending').flatMap((r) => r.items.map((i) => i.anchor?.id)));
   if (!token || !list.length) return null;
   return (
     <Sec title="Bank transfers" sub={`Through ${NAME}. The amounts are public, as with any deposit or withdrawal.`}>
       <Table
         cols={['What', 'Where it stands', 'When', 'n:Amount']}
         rows={list.map((t) => {
-          const waiting = t.kind === 'withdrawal' && t.status === 'pending_user_transfer_start';
+          const waiting = t.kind === 'withdrawal' && t.status === 'pending_user_transfer_start' && !approving.has(t.id);
           return {
             key: t.id,
             cells: [
               <b>{t.kind === 'deposit' ? 'From a bank' : 'To a bank'}</b>,
-              <>{t.status === 'completed' ? <Tag tone="ok">Done</Tag> : isFinal(t) ? <Tag tone="bad">Stopped</Tag> : <Tag tone={waiting ? 'warn' : 'info'}>In progress</Tag>} {statusWords(t, NAME)}{waiting && <> <Btn sm kind="pri" disabled={m.busy} onClick={() => onResume(t.id)}>Send it</Btn></>}</>,
+              <>{t.status === 'completed' ? <Tag tone="ok">Done</Tag> : isFinal(t) ? <Tag tone="bad">Stopped</Tag> : <Tag tone={waiting ? 'warn' : 'info'}>In progress</Tag>} {approving.has(t.id) ? 'Waiting for another officer to approve the payment.' : statusWords(t, NAME)}{waiting && <> <Btn sm kind="pri" disabled={m.busy} onClick={() => onResume(t.id)}>Send it</Btn></>}</>,
               t.started_at ? dateTime(t.started_at) : '',
               t.kind === 'deposit' ? amountText(t.amount_out ?? t.amount_in) : amountText(t.amount_in),
             ],

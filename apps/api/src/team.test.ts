@@ -12,12 +12,15 @@
  *    the one narrow rule a member holds with their own passkey, which ends
  *    with their access: an anchor takes only the account's own entry, so the
  *    approval of the officer's own account cannot travel with it.
- *  - Taking an officer off the team lets the API forget their access.
+ *  - At a threshold of two, a change asked for by the founder waits as a
+ *    request; an officer approves each call on their own device, the API
+ *    sends them in order and then forgets the officer taken off.
+ *  - Lowering the threshold again also waits for a second person.
  */
 import { execFileSync } from 'node:child_process';
 import { Address, scValToNative, xdr } from '@stellar/stellar-sdk';
 import {
-  AnchorClient, type Assertion, NO_END, anchorFor, delegatedSigner, mergeSigned, read, readTeam, rpcServer, signAsMember, signWithPasskey,
+  AnchorClient, type Assertion, NO_END, addressCredentials, anchorFor, delegatedSigner, mergeSigned, read, readTeam, rpcServer, signAsMember, signWithPasskey,
   signedBy, simulate, teamParams, teamSetup,
 } from '@warrant-desk/chain';
 import { box, initCrypto, sealingKeypair, shareAccountKey, keysFromPasskey } from '@warrant-desk/sdk';
@@ -26,6 +29,7 @@ import { loadConfig } from './config.js';
 import { connect, migrate } from './db.js';
 import type { Mail, Mailer } from './mailer.js';
 import { buildServer } from './server.js';
+import { APPROVAL_LEDGERS } from './approvals.js';
 import { SoftAuthenticator } from './test/authenticator.js';
 
 const url = process.env.TEST_DATABASE_URL ?? 'postgres://wd@127.0.0.1:54329/warrant_desk_test';
@@ -270,22 +274,90 @@ describe.skipIf(!relayerSecrets || !TEAM)("a business's team on testnet", () => 
     expect(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).sub).toBe(business);
   }, 120_000);
 
-  it('forgets an officer only after they are off the team', async () => {
-    expect((await inject('DELETE', `/orgs/${orgId}/access/${bob.userId}`, founder.cookie)).statusCode).toBe(409);
-    const id = await read<number>(cfg.chain, business, 'get_signer_id', { signer: { tag: 'Delegated', values: [bob.own.address] } }).catch(async () =>
-      Number(scValToNative((await simulate(cfg.chain, business, 'get_signer_id', [delegatedSigner(bob.own.address)]))!)),
-    );
-    let res = await asFounder(founder, business, { contract: business, fn: 'remove_signer', args: [u32(0), u32(id)] });
+  it('takes an officer off through a request the founder makes and another officer approves', async () => {
+    // Two approvals again: the founder alone can raise it.
+    let res = await asFounder(founder, business, teamCall('set_threshold', [u32(2)]));
     expect(res.statusCode, res.body).toBe(200);
-    // Still holding the bank rule: not forgotten yet.
-    expect((await inject('DELETE', `/orgs/${orgId}/access/${bob.userId}`, founder.cookie)).statusCode).toBe(anchorConfig ? 409 : 200);
-    for (const rule of Object.values(bankRules[bob.userId] ?? {})) {
-      res = await asFounder(founder, business, { contract: business, fn: 'remove_context_rule', args: [u32(rule)] });
-      expect(res.statusCode, res.body).toBe(200);
+    expect((await inject('DELETE', `/orgs/${orgId}/access/${bob.userId}`, founder.cookie)).statusCode).toBe(409);
+
+    const id = Number(scValToNative((await simulate(cfg.chain, business, 'get_signer_id', [delegatedSigner(bob.own.address)]))!));
+    const calls: Call[] = [
+      { contract: business, fn: 'remove_signer', args: [u32(0), u32(id)] },
+      ...Object.values(bankRules[bob.userId] ?? {}).map((rule) => ({ contract: business, fn: 'remove_context_rule', args: [u32(rule)] })),
+    ];
+    const items = [];
+    for (const call of calls) {
+      const prep = await inject('POST', '/relay/prepare', founder.cookie, body(call));
+      expect(prep.statusCode, prep.body).toBe(200);
+      const p = prep.json() as { auth: string[]; latestLedger: number; validUntilLedger: number; approval?: { people: number; admin: boolean } };
+      // Signatures that last until the others approve.
+      expect(p.approval).toMatchObject({ people: 2, admin: true, account: business });
+      expect(p.validUntilLedger - p.latestLedger).toBe(APPROVAL_LEDGERS);
+      const signed = await signWithPasskey(xdr.SorobanAuthorizationEntry.fromXDR(p.auth[0], 'base64'), passkeyOf(founder, business), assertWith(founder), p.validUntilLedger, cfg.chain.networkPassphrase);
+      items.push({ ...body(call), auth: [signed.toXDR('base64')] });
     }
-    expect((await inject('DELETE', `/orgs/${orgId}/access/${bob.userId}`, founder.cookie)).statusCode).toBe(200);
+    const ask = { account: business, kind: 'team', title: 'Remove Bob’s access', items, after: { kind: 'unaccess', userId: bob.userId } };
+    // Only the account's creator changes who has access.
+    expect((await inject('POST', '/approvals', alice.cookie, ask)).statusCode).toBe(403);
+    res = await inject('POST', '/approvals', founder.cookie, ask);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().status).toBe('waiting');
+    const requestId = res.json().id as string;
+
+    const list = async (p: Person) => (await inject('GET', `/orgs/${orgId}/approvals`, p.cookie)).json().approvals as {
+      id: string; status: string; error: string | null; needs: { people: number; admin: boolean } | null; have: number; approvedBy: string[]; signedByMe: boolean; items: { auth: string[] }[];
+    }[];
+    const [waiting] = await list(alice);
+    expect(waiting).toMatchObject({ id: requestId, status: 'waiting', needs: { people: 2, admin: true }, have: 1, approvedBy: ['Founder'], signedByMe: false });
+    expect(waiting.items).toHaveLength(calls.length);
+    // The founder's second approval does not count.
+    const again = await Promise.all(waiting.items.map(async (it) => {
+      const e = xdr.SorobanAuthorizationEntry.fromXDR(it.auth[0], 'base64');
+      const until = addressCredentials(e.credentials)!.signatureExpirationLedger;
+      return { auth: [(await signWithPasskey(e, passkeyOf(founder, business), assertWith(founder), until, cfg.chain.networkPassphrase)).toXDR('base64')] };
+    }));
+    expect((await inject('POST', `/approvals/${requestId}/approve`, founder.cookie, { items: again })).statusCode).toBe(409);
+
+    // Alice approves each call with her own account, on her own device.
+    const mine = [];
+    for (const it of waiting.items) {
+      const e = xdr.SorobanAuthorizationEntry.fromXDR(it.auth[0], 'base64');
+      const until = addressCredentials(e.credentials)!.signatureExpirationLedger;
+      const s = await signAsMember(e, passkeyOf(alice, alice.own.address), assertWith(alice), until, cfg.chain.networkPassphrase);
+      mine.push({ auth: [s.entry.toXDR('base64'), s.delegate.toXDR('base64')] });
+    }
+    res = await inject('POST', `/approvals/${requestId}/approve`, alice.cookie, { items: mine });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().status).toBe('sending');
+    const done = await until(async () => {
+      const r = (await list(founder)).find((x) => x.id === requestId)!;
+      return r.status === 'sending' ? undefined : r;
+    });
+    expect(done.error).toBeNull();
+    expect(done).toMatchObject({ status: 'sent', approvedBy: expect.arrayContaining(['Founder', 'Alice']) });
+
+    // Off the account, and the API has forgotten Bob's access by itself.
     const rule = await read<{ signers: { tag: string; values: unknown[] }[] }>(cfg.chain, business, 'get_context_rule', { context_rule_id: 0 });
     expect(rule.signers.some((x) => x.tag === 'Delegated' && x.values[0] === bob.own.address)).toBe(false);
     expect(rule.signers.some((x) => x.tag === 'Delegated' && x.values[0] === alice.own.address)).toBe(true);
+    expect((await db.query('select 1 from account_signers where account = $1 and user_id = $2', [business, bob.userId])).rowCount).toBe(0);
+  }, 400_000);
+
+  it('lowers the threshold again only once an officer approves', async () => {
+    const call = teamCall('set_threshold', [u32(1)]);
+    const p = (await inject('POST', '/relay/prepare', alice.cookie, body(call))).json() as { auth: string[]; validUntilLedger: number };
+    // Alice asks; a change to the account also needs its creator, so the founder approves.
+    const s = await signAsMember(xdr.SorobanAuthorizationEntry.fromXDR(p.auth[0], 'base64'), passkeyOf(alice, alice.own.address), assertWith(alice), p.validUntilLedger, cfg.chain.networkPassphrase);
+    let res = await inject('POST', '/approvals', alice.cookie, { account: business, kind: 'team', title: 'One approval for payments', items: [{ ...body(call), auth: [s.entry, s.delegate].map((e) => e.toXDR('base64')) }] });
+    expect(res.statusCode, res.body).toBe(200);
+    const requestId = res.json().id as string;
+    // Cancelled requests cannot be approved; this one stays open.
+    expect((await inject('POST', `/approvals/${requestId}/cancel`, bob.cookie)).statusCode).toBe(403);
+    const byFounder = await signWithPasskey(xdr.SorobanAuthorizationEntry.fromXDR(p.auth[0], 'base64'), passkeyOf(founder, business), assertWith(founder), p.validUntilLedger, cfg.chain.networkPassphrase);
+    res = await inject('POST', `/approvals/${requestId}/approve`, founder.cookie, { items: [{ auth: [byFounder.toXDR('base64')] }] });
+    expect(res.statusCode, res.body).toBe(200);
+    const status = async () => (await inject('GET', `/orgs/${orgId}/approvals`, founder.cookie)).json().approvals.find((x: { id: string }) => x.id === requestId).status as string;
+    expect(await until(async () => ((await status()) === 'sending' ? undefined : status()), 120_000)).toBe('sent');
+    expect((await readTeam(cfg.chain, TEAM!, business))!.threshold).toBe(1);
   }, 300_000);
 });

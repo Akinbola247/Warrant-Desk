@@ -130,9 +130,14 @@ export default function Docs() {
           ['Create the business account', 'The person who does this is its first signer, and only they can let others sign. Agree on who it should be.'],
           ['Send the business details', 'Under Organization, Verification. You can attach the registration certificate. The person who sends them must have verified their own identity.'],
           ['Wait for the check', 'A person at Warrant Desk compares them with the official register and emails you.'],
-          ['Invite colleagues and choose who can sign', 'A role says what someone may do. Signing access is what lets their passkey act.'],
+          ['Invite colleagues and choose who can sign', 'A role says what someone may do. Signing access is what lets them act, with the passkey of their own Warrant Desk account. You can give it until a set date, for a contractor or a stand-in.'],
+          ['Require two people, if you like', 'Under Organization, Signing. Once at least two colleagues can sign, each payment, payroll and bank withdrawal can need two people: one asks, another approves.'],
           ['Run payroll', 'Upload a CSV with address, amount and reference. Each person sees only their own amount.'],
         ]} />
+        <h3>Two people for a payment</h3>
+        <p>Whoever pays signs as usual, and the payment waits under Waiting for approval on the Money page. Nothing leaves the account until another colleague approves it with their own passkey. Then it is sent straight away. A payroll waits as one list, approved once, and everyone is paid in order.</p>
+        <p>Before approving, the colleague sees who is paid and how much. Their own device reads this from the signed payment itself, so it cannot differ from what will be sent, and Warrant Desk never sees a private amount. The rule is kept by the account on Stellar: a payment signed by one person is refused there.</p>
+        <p>Changes to who can sign also need two people then, and so does going back to one. While a payment waits, other payments from the account wait too, because each is built from the balance as it stands. A request that nobody approves expires after about a week.</p>
         <p className="fine">If you take away someone’s signing access they can no longer pay. Someone who was able to read the balance may still be able to.</p>
       </>
     ) },

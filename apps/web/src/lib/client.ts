@@ -395,7 +395,7 @@ export const ACCESS_ENDED = 'Your access to this account has ended. Ask the pers
  * contracts they hold a rule for, such as a bank anchor's sign-in, under that
  * rule). An entry for another address is returned unchanged.
  */
-export async function signEntries(account: Signer, entry: xdr.SorobanAuthorizationEntry, validUntilLedger: number): Promise<xdr.SorobanAuthorizationEntry[]> {
+export async function signEntries(account: Signer, entry: xdr.SorobanAuthorizationEntry, validUntilLedger: number, latestLedger = validUntilLedger - 60): Promise<xdr.SorobanAuthorizationEntry[]> {
   const { Address } = await import('@stellar/stellar-sdk');
   const { addressCredentials, contextContracts, signAsMember, signWithPasskey, scopedRules } = await import('@warrant-desk/chain');
   const creds = addressCredentials(entry.credentials);
@@ -411,8 +411,7 @@ export async function signEntries(account: Signer, entry: xdr.SorobanAuthorizati
     };
   };
   if (account.member) {
-    // The sign window starts at the latest ledger.
-    if (account.valid_until != null && Number(account.valid_until) < validUntilLedger - 60) throw new Error(ACCESS_ENDED);
+    if (account.valid_until != null && Number(account.valid_until) < latestLedger) throw new Error(ACCESS_ENDED);
     const rules = account.rules ?? {};
     if (!contextContracts(entry.rootInvocation).every((c) => c && rules[c] !== undefined)) {
       const verifier = await verifierFor({ address: account.member, key_data: account.key_data }, keyData);
@@ -432,18 +431,118 @@ export async function signEntry(account: Signer, entry: xdr.SorobanAuthorization
   return out[0];
 }
 
+/** What the account's team needs before a call can be sent: more than one person. */
+export interface NeedsApproval {
+  people: number;
+  /** The account's creator must be one of them (a change to the account itself). */
+  admin: boolean;
+}
+
+/** A call signed by this person, ready to send, or to wait for the others' approval. */
+export interface SignedCall {
+  contract: string;
+  fn: string;
+  args: string[];
+  auth: string[];
+  anchor?: { id: string; token: string };
+  /** Set when one person is not enough: the call has to wait for approval. */
+  approval?: NeedsApproval;
+}
+
+/** What a request for approval is, in a few words, for the people asked to approve it. */
+export interface Ask {
+  kind: 'pay' | 'withdraw' | 'bank' | 'payroll' | 'team';
+  title: string;
+}
+
+/** Said in place of a result when a call now waits for other officers to approve it. */
+export class SentForApproval extends Error {
+  constructor(
+    readonly id: string,
+    readonly need: NeedsApproval,
+  ) {
+    super(need.admin ? 'This change now waits for another officer to approve it.' : `This now waits for ${need.people - 1 === 1 ? 'another officer' : `${need.people - 1} more officers`} to approve it.`);
+  }
+}
+
+/** What the relayer asks to be signed for a call, before anyone signs it. */
+export interface Prepared {
+  auth: string[];
+  latestLedger: number;
+  validUntilLedger: number;
+  approval?: NeedsApproval;
+}
+
+/**
+ * The entry to sign for `call`, shaped like `like`'s: the same account and
+ * expiry, a fresh nonce. For the payments of a list waiting for approval
+ * after the first: each is proved against the balance the one before
+ * leaves, which the chain will hold only once that one is sent, so it cannot
+ * be simulated now. It is simulated, with every signature, when it is sent.
+ */
+async function preparedLike(like: Prepared, call: ContractCall): Promise<Prepared> {
+  const [{ Address, xdr: X }, { addressCredentials }] = await Promise.all([import('@stellar/stellar-sdk'), import('@warrant-desk/chain')]);
+  if (like.auth.length !== 1) throw new Error('only a call with one signature can follow another in a list');
+  const t = X.SorobanAuthorizationEntry.fromXDR(like.auth[0], 'base64');
+  const c = addressCredentials(t.credentials);
+  if (!c || t.rootInvocation.subInvocations.length) throw new Error('this call cannot follow another in a list');
+  const nonce = new DataView(crypto.getRandomValues(new Uint8Array(8)).buffer).getBigInt64(0);
+  const creds = new X.SorobanAddressCredentials({ address: c.address, nonce, signatureExpirationLedger: 0, signature: X.ScVal.scvVoid() });
+  const entry = new X.SorobanAuthorizationEntry({
+    credentials: t.credentials.type === 'sorobanCredentialsAddress' ? X.SorobanCredentials.sorobanCredentialsAddress(creds) : X.SorobanCredentials.sorobanCredentialsAddressV2(creds),
+    rootInvocation: new X.SorobanAuthorizedInvocation({
+      function: X.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+        new X.InvokeContractArgs({ contractAddress: new Address(call.contract).toScAddress(), functionName: call.fn, args: call.args }),
+      ),
+      subInvocations: [],
+    }),
+  });
+  return { ...like, auth: [entry.toXDR('base64')] };
+}
+
+/**
+ * Prepares a call from `account` and signs it with this person's passkey
+ * (one prompt), without sending it. `like`: the call before it in a list
+ * waiting for approval, whose shape this one takes (see `preparedLike`).
+ */
+export async function signCall(account: Signer, call: ContractCall, anchor?: { id: string; token: string }, like?: Prepared): Promise<SignedCall & { prepared: Prepared }> {
+  const body = { contract: call.contract, fn: call.fn, args: call.args.map((a) => a.toXDR('base64')), ...(anchor ? { anchor } : {}) };
+  const prep = like?.approval ? await preparedLike(like, call) : await api<Prepared>('/relay/prepare', body);
+  const { xdr: X } = await import('@stellar/stellar-sdk');
+  const auth: string[] = [];
+  for (const entry of prep.auth) {
+    for (const signed of await signEntries(account, X.SorobanAuthorizationEntry.fromXDR(entry, 'base64'), prep.validUntilLedger, prep.latestLedger)) auth.push(signed.toXDR('base64'));
+  }
+  return { ...body, auth, prepared: prep, ...(prep.approval ? { approval: prep.approval } : {}) };
+}
+
+/** Only what the API takes for a signed call. */
+const wire = ({ contract, fn, args, auth, anchor }: SignedCall) => ({ contract, fn, args, auth, ...(anchor ? { anchor } : {}) });
+
+/** Sends a signed call; the relayer pays the fee. */
+export const submitSigned = (signed: SignedCall) => api<Relayed>('/relay/submit', wire(signed));
+
+/** Asks the account's team to approve calls this person has signed. */
+export async function askApproval(account: string, ask: Ask, calls: SignedCall[], after?: unknown): Promise<string> {
+  const items = calls.map(wire);
+  const r = await api<{ id: string }>('/approvals', { account, ...ask, items, ...(after ? { after } : {}) });
+  return r.id;
+}
+
 /**
  * Runs a contract call from `account`, signed with this person's passkey and
  * paid by the operator's relayer. `anchor` names the bank anchor's
  * transaction when the call is the payment that anchor is waiting for.
+ *
+ * When the account's team needs more than one person for it, the call is
+ * not sent: it waits for the others' approval, and this throws
+ * `SentForApproval`. `ask` says what it is, for them.
  */
-export async function relay(account: Signer, call: ContractCall, anchor?: { id: string; token: string }): Promise<Relayed> {
-  const body = { contract: call.contract, fn: call.fn, args: call.args.map((a) => a.toXDR('base64')), ...(anchor ? { anchor } : {}) };
-  const prep = await api<{ auth: string[]; validUntilLedger: number }>('/relay/prepare', body);
-  const { xdr: X } = await import('@stellar/stellar-sdk');
-  const auth: string[] = [];
-  for (const entry of prep.auth) {
-    for (const signed of await signEntries(account, X.SorobanAuthorizationEntry.fromXDR(entry, 'base64'), prep.validUntilLedger)) auth.push(signed.toXDR('base64'));
+export async function relay(account: Signer, call: ContractCall, anchor?: { id: string; token: string }, ask?: Ask): Promise<Relayed> {
+  const signed = await signCall(account, call, anchor);
+  if (signed.approval) {
+    const id = await askApproval(account.address, ask ?? { kind: 'team', title: 'A change to the account' }, [signed]);
+    throw new SentForApproval(id, signed.approval);
   }
-  return api<Relayed>('/relay/submit', { ...body, auth });
+  return submitSigned(signed);
 }

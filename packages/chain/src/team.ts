@@ -226,6 +226,16 @@ export function signedBy(entry: xdr.SorobanAuthorizationEntry): { admin: boolean
   return { admin, members };
 }
 
+/** Who has signed an entry and counts for the team at `ledger`: the creator once, and members with access. */
+export function peopleSigned(team: Team, entry: xdr.SorobanAuthorizationEntry, ledger: number): Need & { members: string[] } {
+  const s = signedBy(entry);
+  const members = s.members.filter((m) => team.members.some((t) => t.address === m && hasAccess(t, ledger)));
+  return { people: (s.admin ? 1 : 0) + members.length, admin: s.admin, members };
+}
+
+/** Whether the signatures `got` meet what `need` asks for. */
+export const meets = (need: Need, got: Need) => got.people >= need.people && (!need.admin || got.admin);
+
 // ------------------------------------------------------------ signing as a member
 
 /** The `__check_auth` call an organization's account makes to its delegated signer. */

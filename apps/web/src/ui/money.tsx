@@ -262,10 +262,15 @@ function Pay({ m, out, onClose, onBank }: { m: Money; out: boolean; onClose: () 
   return (
     <Dialog
       side onClose={onClose} busy={m.busy} footer={footer}
-      title={done ? (out ? 'Withdrawn' : 'Payment sent') : out ? 'Withdraw' : 'Send a private payment'}
+      title={done?.waiting ? 'Waiting for approval' : done ? (out ? 'Withdrawn' : 'Payment sent') : out ? 'Withdraw' : 'Send a private payment'}
       sub={done ? undefined : out ? 'Move USDC out to an ordinary Stellar address.' : 'Only you and the person you pay will see the amount.'}
     >
-      {done ? (
+      {done?.waiting ? (
+        <>
+          <Note tone="info" title={`${usdc(value!)} to ${payee.slice(0, 5)}…${payee.slice(-4)} waits for approval`}>{done.waiting.message} Nothing has left the account yet. Once approved, Warrant Desk sends it straight away.</Note>
+          <p className="fine">It is listed under Waiting for approval on this page. Other payments from this account wait until it is approved or cancelled.</p>
+        </>
+      ) : done ? (
         <>
           <Note tone="ok" title={out ? `${usdc(value!)} has left your private balance` : `${usdc(value!)} was sent`}>To <Addr id={payee} />. {out ? 'The amount is now public.' : 'They will see it as “just arrived”.'}</Note>
           <KV rows={[['New balance', usdc(done.balance)], ['Proof', <TxLink tx={done.tx} />]]} />

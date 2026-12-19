@@ -23,6 +23,7 @@ import { offerNode } from './nodeOffer.js';
 import { OperatorChain, OperatorError, type ProposalInput } from './operatorChain.js';
 import { RegistryView } from './registryView.js';
 import { RelayError, Relayer, warrantDeskPolicy } from './relayer.js';
+import { APPROVAL_LEDGERS, ApprovalError, type ApprovalRow, Approvals } from './approvals.js';
 import { rewriteForWeb, serveWeb } from './web.js';
 
 export class HttpError extends Error {
@@ -68,6 +69,14 @@ export async function buildServer(s: Services) {
   const blocks = new BlockRequests(db, view);
   const opChain = new OperatorChain(db, cfg);
   const faucet = s.faucet ?? new Faucet(db, cfg);
+  // What a request that waited for approval leaves to record once its calls land.
+  const afterApproval = async (row: ApprovalRow) => {
+    const after = row.after as { kind: 'access'; body: AccessBody } | { kind: 'unaccess'; userId: string } | null;
+    if (!after || !row.created_by) return;
+    if (after.kind === 'access') await grantAccess(row.created_by, row.org_id, after.body);
+    else await endAccess(row.created_by, row.org_id, after.userId);
+  };
+  const approvals = new Approvals(db, cfg, relayer, app.log, afterApproval);
 
   await app.register(cookie);
   await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
@@ -93,7 +102,7 @@ export async function buildServer(s: Services) {
       if (err.cause) req.log.warn(err.cause);
       return reply.status(err.status).send({ error: err.message, code: err.code });
     }
-    if (err instanceof FaucetError) return reply.status(err.status).send({ error: err.message });
+    if (err instanceof FaucetError || err instanceof ApprovalError) return reply.status(err.status).send({ error: err.message });
     if (err instanceof HttpError || err instanceof AuthError) {
       return reply.status(err instanceof HttpError ? err.status : err.status).send({ error: err.message });
     }
@@ -465,23 +474,34 @@ export async function buildServer(s: Services) {
 
   const sealedBox = z.object({ epk: z.string().max(64), nonce: z.string().max(32), ciphertext: z.string().max(128) });
 
+  const accessBody = z
+    .object({
+      userId: z.string().uuid(),
+      credentialId: z.string().regex(/^[A-Za-z0-9_-]{16,1366}$/),
+      // Either rules holding the officer's passkey, or their own account on the team.
+      rules: z.record(z.string().regex(/^C[A-Z2-7]{55}$/), z.number().int().min(1)).optional(),
+      member: z.string().regex(/^C[A-Z2-7]{55}$/).optional(),
+      validUntil: z.number().int().min(1).max(0xfffffffe).nullable().optional(),
+      sealedKey: sealedBox.optional(),
+    })
+    .refine((b) => Boolean(b.member) || Boolean(b.rules), 'give rules, a member, or both');
+  type AccessBody = z.infer<typeof accessBody>;
+
   /** Records access the account's creator has just given on-chain; the rules are checked there first. */
   app.post('/orgs/:id/access', async (req) => {
     const userId = await requireUser(req);
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     await requireRole(userId, id, ['owner', 'admin']);
-    const body = z
-      .object({
-        userId: z.string().uuid(),
-        credentialId: z.string().regex(/^[A-Za-z0-9_-]{16,1366}$/),
-        // Either rules holding the officer's passkey, or their own account on the team.
-        rules: z.record(z.string().regex(/^C[A-Z2-7]{55}$/), z.number().int().min(1)).optional(),
-        member: z.string().regex(/^C[A-Z2-7]{55}$/).optional(),
-        validUntil: z.number().int().min(1).max(0xfffffffe).nullable().optional(),
-        sealedKey: sealedBox.optional(),
-      })
-      .refine((b) => Boolean(b.member) || Boolean(b.rules), 'give rules, a member, or both')
-      .parse(req.body);
+    await grantAccess(userId, id, accessBody.parse(req.body));
+    return { ok: true };
+  });
+
+  /**
+   * Checks access given on-chain and records it. A team member's narrow rules
+   * may be left out: they are then found on the account, as after a change
+   * that waited for approval.
+   */
+  async function grantAccess(userId: string, id: string, body: AccessBody, dryRun = false) {
     const a = await accessOf(db, cfg, id);
     if (!a.account || a.account.status !== 'deployed') throw new HttpError(409, 'the organization has not created its account yet');
     if (a.account.creatorId !== userId) throw new HttpError(403, 'only the officer who created the account can give access to it');
@@ -495,6 +515,11 @@ export async function buildServer(s: Services) {
       // Their own account approves for them, with the passkey that opens it; the key is sealed to that passkey.
       if (!member.personal || member.personal.address !== body.member) throw new HttpError(400, "a team member is the officer's own account");
       if (member.personal.credentialId !== body.credentialId) throw new HttpError(400, "use the passkey that opens the officer's own account");
+      if (dryRun) return;
+      if (!body.rules) {
+        const held = await rulesHolding(cfg, a.account.address, Buffer.from(passkey.keyData, 'base64'));
+        body.rules = Object.fromEntries(held.filter((r) => a.memberScope.includes(r.contract)).map((r) => [r.contract, r.id]));
+      }
       const wrong = await checkMember(cfg, a.account.address, body.member, body.validUntil ?? null);
       if (wrong) throw new HttpError(400, `the account's team does not match: ${wrong}`);
       // And the narrow rules a member holds with their passkey, ending with their access.
@@ -503,6 +528,7 @@ export async function buildServer(s: Services) {
       const bad = await checkRules(cfg, a.account.address, body.rules ?? {}, Buffer.from(passkey.keyData, 'base64'), body.validUntil ?? null);
       if (bad) throw new HttpError(400, `the account's rules do not match: ${bad}`);
     } else {
+      if (dryRun) throw new HttpError(400, 'only a team member can be given access through an approval');
       const scope = [...a.scope].sort();
       if (JSON.stringify(Object.keys(body.rules!).sort()) !== JSON.stringify(scope)) throw new HttpError(400, `rules must cover exactly ${scope.join(', ')}`);
       const wrong = await checkRules(cfg, a.account.address, body.rules!, Buffer.from(passkey.keyData, 'base64'));
@@ -520,8 +546,7 @@ export async function buildServer(s: Services) {
     await audit(userId, 'account.access_granted', a.account.address, {
       org: id, officer: body.userId, ...(body.member ? { member: body.member, validUntil: body.validUntil ?? null } : { rules: body.rules }),
     });
-    return { ok: true };
-  });
+  }
 
   /** Rules on the account holding a member's passkey, including any the API has no record of. */
   app.get('/orgs/:id/access/:userId/rules', async (req) => {
@@ -544,6 +569,12 @@ export async function buildServer(s: Services) {
     const userId = await requireUser(req);
     const p = z.object({ id: z.string().uuid(), userId: z.string().uuid() }).parse(req.params);
     await requireRole(userId, p.id, ['owner', 'admin']);
+    await endAccess(userId, p.id, p.userId);
+    return { ok: true };
+  });
+
+  async function endAccess(userId: string, orgId: string, officer: string) {
+    const p = { id: orgId, userId: officer };
     const a = await accessOf(db, cfg, p.id);
     const grant = a.members.find((m) => m.userId === p.userId)?.access;
     if (!a.account || !grant) throw new HttpError(404, 'that person has no access to the account');
@@ -557,8 +588,7 @@ export async function buildServer(s: Services) {
     }
     await db.query('delete from account_signers where account = $1 and user_id = $2', [a.account.address, p.userId]);
     await audit(userId, 'account.access_removed', a.account.address, { org: p.id, officer: p.userId });
-    return { ok: true };
-  });
+  }
 
   const scval = z.string().max(64_000).regex(/^[A-Za-z0-9+/=]+$/);
   const call = z.object({
@@ -572,7 +602,13 @@ export async function buildServer(s: Services) {
   /** Simulates a call and returns the authorization entries to sign with a passkey. */
   app.post('/relay/prepare', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req) => {
     const userId = await requireUser(req);
-    return relayer.prepare(call.parse(req.body), userId);
+    const c = call.parse(req.body);
+    const held = await approvals.held(c);
+    if (held) throw new HttpError(409, held);
+    const prep = await relayer.prepare(c, userId);
+    // More than one person must sign: the signatures have to last until the others approve.
+    const need = await approvals.needOf(prep.auth);
+    return need ? { ...prep, validUntilLedger: prep.latestLedger + APPROVAL_LEDGERS, approval: need } : prep;
   });
 
   /** Submits a call with its signed authorization entries; the relayer pays the fee. */
@@ -580,10 +616,75 @@ export async function buildServer(s: Services) {
     const userId = await requireUser(req);
     const body = call.extend({ auth: z.array(scval).max(8) }).parse(req.body);
     const { auth: signed, ...c } = body;
+    const held = await approvals.held(c);
+    if (held) throw new HttpError(409, held);
     const r = await relayer.submit(c, signed, userId);
+    approvals.forget(c.contract);
     // Payments are read from the chain itself; everything else from the archive.
     if (c.contract === cfg.chain.contracts.registry) await recorded(r.hash);
     return r;
+  });
+
+  // ------------------------------------------------------------ approvals
+
+  const anchorRef = z.object({ id: z.string().min(1).max(128), token: z.string().min(1).max(8192) });
+  const item = call.extend({ auth: z.array(scval).min(1).max(8) });
+
+  /** An organization's requests waiting for approval, and the last month's closed ones. */
+  app.get('/orgs/:id/approvals', async (req) => {
+    const userId = await requireUser(req);
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    return approvals.list(userId, id);
+  });
+
+  /** Asks the account's team to approve calls the first officer has signed. */
+  app.post('/approvals', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req) => {
+    const userId = await requireUser(req);
+    const body = z
+      .object({
+        account: z.string().regex(/^C[A-Z2-7]{55}$/),
+        kind: z.enum(['pay', 'withdraw', 'bank', 'payroll', 'team']),
+        title: z.string().trim().min(1).max(200),
+        items: z.array(item).min(1).max(50),
+        after: z
+          .discriminatedUnion('kind', [
+            z.object({ kind: z.literal('access'), body: accessBody }),
+            z.object({ kind: z.literal('unaccess'), userId: z.string().uuid() }),
+          ])
+          .optional(),
+      })
+      .parse(req.body);
+    if (body.after) {
+      // Checked now, so a change that cannot be recorded never waits for anyone.
+      const org = (await db.query('select org_id from accounts where address = $1', [body.account])).rows[0]?.org_id as string | undefined;
+      if (!org) throw new HttpError(404, 'no such account');
+      await requireRole(userId, org, ['owner', 'admin']);
+      const a = await accessOf(db, cfg, org);
+      if (a.account?.creatorId !== userId) throw new HttpError(403, 'only the officer who created the account can change who has access');
+      if (body.after.kind === 'access') await grantAccess(userId, org, body.after.body, true);
+      else if (!a.members.find((m) => m.userId === (body.after as { userId: string }).userId)?.access) throw new HttpError(404, 'that person has no access to the account');
+    }
+    const row = await approvals.create(userId, body);
+    await audit(userId, 'approval.requested', body.account, { approval: row.id, kind: body.kind, calls: body.items.length });
+    return { id: row.id, status: row.status };
+  });
+
+  /** Adds this officer's signatures; the calls are sent once enough people have approved. */
+  app.post('/approvals/:id/approve', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req) => {
+    const userId = await requireUser(req);
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const body = z.object({ items: z.array(z.object({ auth: z.array(scval).min(1).max(8), anchor: anchorRef.optional() })).min(1).max(50) }).parse(req.body);
+    const row = await approvals.approve(userId, id, body.items);
+    await audit(userId, 'approval.approved', row.account, { approval: id, status: row.status });
+    return { id: row.id, status: row.status };
+  });
+
+  app.post('/approvals/:id/cancel', async (req) => {
+    const userId = await requireUser(req);
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    await approvals.cancel(userId, id);
+    await audit(userId, 'approval.cancelled', null, { approval: id });
+    return { ok: true };
   });
 
   // ------------------------------------------------------------ documents, encrypted in the browser

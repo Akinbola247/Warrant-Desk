@@ -41,6 +41,7 @@ Not on the live deployment yet: blocking an account, an authority's request to b
 |---|---|
 | **A confidential wallet** | People and businesses hold and pay USDC. The balance and the amount of a payment are encrypted on-chain. Public USDC sent to the account moves into that confidential balance. |
 | **To and from a bank** | Through a Stellar anchor: on testnet, the Stellar Development Foundation's test anchor. The passkey signs in to the anchor with SEP-45 (sign-in for contract accounts), and the anchor's own page takes the amount and bank details in a window it opens (SEP-24). Money from a bank arrives as USDC and moves into the confidential balance. Money to a bank goes to the anchor as USDC. These amounts are public, like any money moved in or out. |
+| **Two people for a payment** | A business can require two officers for every payment, payroll and bank withdrawal. Each officer signs with their own passkey account, and the founder can give that access until a set date. Whoever asks signs first; the request waits until another officer approves it with their own passkey. Before approving, the officer sees the recipient and the amount, read on their own device from the payment that was signed, not from a description. The account's policy contract refuses a payment signed by one person, so the rule does not depend on Warrant Desk's server. |
 | **Try it** | On testnet, a signed-in account can take 10 USDC from the faucet once a day. It is not real money. Open the wallet afterward and it becomes confidential. |
 | **A name that locks** | A person can correct their name, and an owner or admin can correct an organization's legal name, until verification is finished. After that the name stays fixed. |
 | **Identity and business checks** | A person proves they are 18 or over and not sanctioned with Self, from the chip in a passport or ID card. On a server without Self, the operator's compliance desk checks people by hand instead. A business is checked by the compliance desk. An unverified account can add and withdraw 500 USDC each way a month; a verified one has no monthly limit. |
@@ -403,6 +404,22 @@ Error codes are `300–328`. Every state change emits an event, and those events
 
 A passkey signs `sha256(xdr(AuthDigestPreimage{account, signature_payload, context_rule_ids}))`. That binds each signature to one account, one authorization entry and one choice of rules.
 
+### `wd-team`: officers and approvals for an organization's account
+
+`wd-team` is an OpenZeppelin smart-account policy. The founder installs it on the organization account's `owner` rule when they first give someone access.
+
+- **Officers sign with their own accounts.** Each officer is added to the `owner` rule as `Signer::Delegated(their personal account)`, not as a copy of their passkey key. When the organization's account checks the officer, it calls `require_auth_for_args` on the officer's account. That account approves with its own passkey, in a second authorization entry signed in the same passkey prompt. If an officer adds or replaces a passkey on their own account, nothing on the business's account has to change.
+- **Who counts.** At install, the policy records the rule's existing signers, the founder's passkeys, as one person: the account's creator. Every other signer on the rule is an officer. An officer can have an end date (`set_end`): after that ledger they no longer count, and their signature on their own does not pass.
+- **What one person may do.** For a business:
+  - Routine calls pass with one person: registering for the token, merging, moving money in, withdrawing to the account itself, and signing in to the bank anchor.
+  - Payments need `threshold` people, set with `set_threshold`, 1 to 15. This covers confidential transfers, withdrawals to someone else and USDC sent out.
+  - Anything outside the organization's contracts, and any change to the account itself, needs the creator. With a threshold above one, it also needs one more officer who still has access. When no other officer has access, the creator can act alone again, so the account can never be locked.
+  - With no policies, OpenZeppelin would require every signer on the rule. The policy decides instead, and refuses an entry signed by nobody it counts.
+- **No re-entry.** The policy never calls the account, because Soroban forbids re-entering a contract already on the call stack. The account adds and removes officers with its own `add_signer` and `remove_signer`. End dates and the threshold are changed through the account's `execute`, so the call reaches the policy from the account and not through `__check_auth`.
+- An officer also holds one narrow rule with their own passkey: `CallContract(anchor's web-auth contract)`, ending with their access. A SEP-45 sign-in accepts only the account's own authorization entry, so the approval of the officer's personal account cannot travel with it.
+
+Error codes are `4300–4307`. `contracts/team/src/test.rs` checks each rule against real `wd-account` and `wd-webauthn` contracts: delegated signers, thresholds, end dates, scope, routine calls and the creator's fallback.
+
 ---
 
 ## Off-chain services
@@ -417,7 +434,8 @@ Built with Fastify 5 on Postgres.
 | **Identity verification** | People: a Self session (Pre-KYC flow: 18 or over, OFAC screening, issuing country revealed; nothing else). Only the Svix-signed `verification.completed` webhook approves, because only it carries Self's nullifier, which is unique so one document verifies one account. Sessions are also polled so the person sees progress. On a server without Self, people ask the compliance desk instead, naming their document's country, and another member of operator staff approves or returns them; the same on-chain record is written. A server with Self never takes desk requests. Businesses: an owner or admin who is verified submits the registration, and the operator's compliance desk approves or returns it with a note. Approval calls `set_verified(account, kind, tier, country)` once the account is live; both are full tier (no monthly limit), people in their document's issuing country, businesses in their country of registration |
 | **Accounts** | Records a person's account when their first passkey is registered and deploys it through the relayer. When a deployed account has an approved verification, writes it to the policy contract. Organization accounts are created on request by an owner or admin |
 | **Relayer** | `POST /relay/prepare` simulates a call and returns the authorization entries to sign. `POST /relay/submit` re-simulates with the signed entries (enforcing them), checks the fee, signs as a channel account, submits and waits |
-| **Officers' access** | The officer who creates an organization's account can let other owners, admins and officers sign for it. Their browser adds context rules to the account, scoped to the contracts the organization uses (the token, USDC and the anchor's sign-in contract for a business, the registry otherwise), each holding only the other officer's passkey. For a business, it also seals the account's spending key to that officer's passkey sealing key, which is X25519 derived from the passkey's PRF. The API records the access only after checking the rules on-chain, and forgets it only once no rule holds the officer's passkey. Officers given access cannot call the account itself, so they cannot add, remove or change signers |
+| **Officers' access** | The officer who creates an organization's account can let other owners, admins and officers sign for it, until a date if they choose. Their browser installs `wd-team` on the account's owner rule, adds the officer's own personal account as a delegated signer, sets the end of their access, and adds the one narrow rule for the bank anchor's sign-in. For a business, it also seals the account's spending key to the passkey that opens the officer's account. That sealing key is X25519, derived from the passkey's PRF. The API records the access only after checking the team on-chain: the officer's account is on the rule, and the end date and the anchor rule match what was asked. It forgets the access only once neither holds them. Officers cannot change the account alone. Access given before teams existed (rules holding the officer's passkey, one per contract) still works, can be removed, and blocks two approvals until it is renewed onto the team |
+| **Approvals** | When the account's team needs more than one person for a call, `POST /relay/prepare` says so and gives the signatures about a week (`approval`, `validUntilLedger`). The first officer signs and the call waits as a request (`POST /approvals`), one call or a list, such as a whole payroll. Each approver signs the same authorization entry (same nonce, same expiry) in their browser. The API merges the signatures (`POST /approvals/:id/approve`) and counts them the way the policy does. Once enough people have signed, it sends the calls in order through the relayer. A change of access recorded with the request is saved once the calls land. A confidential payment is proved against the balance as it stands, so only one request that moves money waits per account, and other spending from it is held until it is approved, cancelled or expires. The API never sees a private amount: approvers read it from the payment itself |
 | **Bank transfers** | Checks the anchor's withdrawals before the relayer pays for them; see below. Everything else about bank transfers happens between the browser and the anchor: [`packages/chain/src/anchor.ts`](packages/chain/src/anchor.ts) checks the anchor's sign-in challenge (its contract, function, arguments, nonce and the anchor's signature) before the passkey signs it, and builds the withdrawal's destination as a muxed address (CAP-67) from the anchor's account and memo |
 | **Ledger upkeep** | Every six hours, checks the time to live of each contract instance, each contract's code, the passkey account code and every deployed account. It restores anything archived and extends anything due to expire within 30 days, out to 90 days, paid by the relayer's channels. The operator console shows the entries nearest to expiring. Measured on testnet: 90 days for the whole deployment costs about 470 XLM, almost all of it rent on contract code |
 | **Archive** | Pages every Warrant Desk contract's events from RPC into Postgres, along with the proof payload each token operation carried. Events are kept forever, beyond RPC retention |
@@ -532,6 +550,10 @@ The spending key is bound to the account as well as the token, so one person's p
   - The amount is encrypted twice: to the recipient's viewing key, and to the auditor key. The auditor copy is for the sender side and the recipient side, under one ephemeral `R_e = r_e·H`.
   - The transaction carries the commitments `C_transfer` and `C_spend'`, against which any disclosure is later checked.
 - **Withdraw.** Confidential balance back to public USDC, with a balance checkpoint encrypted to the auditor.
+- **Two approvals.** For a business that requires two people, the payment is proved and signed as usual, then waits.
+  - Another officer opens it and sees the recipient and the amount.
+  - A private amount is the drop in the balance. The officer's browser reads it from the new balance the payment carries, encrypted to the account's viewing key, which every officer with access holds.
+  - The officer approves with their own passkey, and the API sends the payment. A payroll waits as one request: the payments are proved one after another, each from the balance the one before leaves, and sent in that order.
 
 Every one of these is a passkey-signed call relayed by the operator. Holders never need XLM.
 
@@ -605,7 +627,8 @@ The independence rule requires at least two of three custodians to be independen
 - **Proofs are not zero-knowledge yet.** Soroban's UltraHonk verifier accepts only the non-zero-knowledge flavour, so proofs are not guaranteed to hide balances and amounts. See [What the proofs do not guarantee yet](#proof-on-stellar). Addresses are public in any case: the token gives confidentiality, not anonymity.
 - **Incoming transfers reveal the sender's balance.** The token encrypts both sides of a transfer to the auditor under one ephemeral key. Disclosing a transfer the subject received therefore also opens the sender's balance after it. This comes from the OpenZeppelin token's auditor encryption.
 - **Resharing needs every holder online.** If one of the remaining holders is offline, resharing waits.
-- **Removing an officer from an organization's account.** Their passkey's rules come off the account, so they can no longer move anything. They keep the spending key they were given, so they can still read the balance. Cutting that off needs a new account, because the token has no key rotation.
+- **Removing an officer from an organization's account.** They come off the account's team and their rules come off the account, so they can no longer move anything. They keep the spending key they were given, so they can still read the balance. Cutting that off needs a new account, because the token has no key rotation.
+- **Approvals are sent by the operator.** The account's policy decides whether enough people signed, but the requests and their signatures wait on Warrant Desk's server until the last approval. If the server is down, a request waits, and after about a week its signatures expire. A request that moves money holds other payments from the account while it waits.
 - **Readers' keys come from the operator.** The API tells a browser which passkeys a document goes to, as it also serves the web app itself. Stored documents cannot be read, but a dishonest operator could name a key of its own for documents added later.
 - **Unverified accounts have no jurisdiction.** An account that was never verified has no country on record, so any accredited authority may file about it. Two custodians must still approve, the holder is still told, and everything is public. Verifying gives a holder the protection of their own country's rules.
 - **The compliance desk can verify people by hand** on a server without Self. That path has no document nullifier, so one document could verify several accounts there. A server with Self never offers it.
@@ -621,7 +644,7 @@ The independence rule requires at least two of three custodians to be independen
 ```
 contracts/            Soroban contracts (Cargo workspace)
   token/ policy/ registry/ verifier/
-  webauthn/ account/ factory/
+  webauthn/ account/ factory/ team/
 circuits/oz/          OpenZeppelin Noir circuits and verification keys (vendored, MIT)
 packages/sdk/         cryptography, prover, wallet, threshold, boxes
 packages/chain/       contract clients, events, passkey-account helpers
@@ -720,6 +743,7 @@ Every integration without credentials answers "not configured" instead of preten
 | wd-verifier | `CAHM3D2GMVAFDD5N3UNBIH5JR62L5BQTMRGSXVGYH6XPC5K5V55QH5U3` |
 | wd-webauthn | `CAJP5P5UZPURLWOJMF5REP5BLMHRBUAXDAEBPCTHXYP4WW76XLGG62CG` |
 | wd-account-factory | `CAQ26TM3CB7KWGN5ICEPY4EDE2XBJFBVN3ZAOOOYUROUVECFHAJH7SGT` |
+| wd-team | `CB3GMWU7VMWEXDQ2G56IWOLYMZJDZSFZ7OC2QK4GDUNKZK5GDH37PHV6` |
 | USDC (Circle, SAC) | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
 
 The roles (admin, KYC service, compliance desk, operator and three relayer channels) are separate testnet identities. On mainnet, each belongs behind a multisig.

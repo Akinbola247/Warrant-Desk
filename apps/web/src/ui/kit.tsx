@@ -3,7 +3,7 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useRef, 
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { contractMessage } from '../lib/errors';
-import { ApiError, chain } from '../lib/client';
+import { ApiError, SentForApproval, chain } from '../lib/client';
 import { COUNTRIES, countryName } from '../lib/countries';
 import { short } from '../lib/format';
 import { type FirstKey, type TermKey, useExplain } from './explain';
@@ -131,6 +131,7 @@ export const passkeyClosed = (e: unknown) => /NotAllowedError|AbortError|dismiss
 export function ErrorNote({ error }: { error: unknown }) {
   if (!error) return null;
   if (passkeyClosed(error)) return <Note tone="warn" title="The passkey prompt was closed">Nothing was signed and nothing changed. Try again when you are ready.</Note>;
+  if (error instanceof SentForApproval) return <Note tone="info" title="Waiting for approval">{error.message} Nothing has been sent yet. It is listed under Waiting for approval.</Note>;
   if (error instanceof ApiError) {
     const known = contractMessage(error.code);
     if (known) return <Note tone="bad" title="That did not go through">{known}</Note>;

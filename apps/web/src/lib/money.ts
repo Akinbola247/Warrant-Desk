@@ -1,7 +1,7 @@
 /** One account's money: its private balance, what is still public, and every way to move it. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { type AccountRow, cachedRoot } from './client';
+import { type AccountRow, SentForApproval, cachedRoot } from './client';
 import { usdc } from './format';
 import { useCouncil, useDenyList } from './queries';
 import {
@@ -14,11 +14,16 @@ export type FlowKey = 'unlock' | 'turnon' | 'merge' | 'movein' | 'pay' | 'bank';
 export interface FlowState { key: FlowKey; steps: string[]; busy: boolean; error?: unknown }
 /** Why this account cannot move money from here, if it cannot. */
 export type Hold = 'creating' | 'failed' | 'other' | 'council' | 'blocked' | null;
-export interface Paid { tx?: string; balance: bigint }
+/** A payment's outcome: sent, or waiting for other officers to approve it. */
+export interface Paid { tx?: string; balance: bigint; waiting?: SentForApproval }
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export function useMoney(account: AccountRow, canSign: boolean, opts: { autoMove?: boolean } = {}) {
+/**
+ * `paused`: something waits for approval that the balance must not change
+ * under, so nothing is moved in on its own meanwhile.
+ */
+export function useMoney(account: AccountRow, canSign: boolean, opts: { autoMove?: boolean; paused?: boolean } = {}) {
   const qc = useQueryClient();
   const council = useCouncil();
   const deny = useDenyList();
@@ -71,6 +76,7 @@ export function useMoney(account: AccountRow, canSign: boolean, opts: { autoMove
     } finally {
       running.current = false;
       void qc.invalidateQueries({ queryKey: ['month', address] });
+      void qc.invalidateQueries({ queryKey: ['approvals'] });
     }
   }, [qc, address]);
 
@@ -197,6 +203,11 @@ export function useMoney(account: AccountRow, canSign: boolean, opts: { autoMove
       const after = await refresh((x) => x.state.spend.v === r.next.spend.v);
       return { tx: r.hash, balance: (after?.state ?? r.next).spend.v };
     } catch (e) {
+      // Nothing was sent: it waits for the other officers.
+      if (e instanceof SentForApproval) {
+        unsure.current = null;
+        return { balance: w.state.spend.v, waiting: e };
+      }
       // The answer can get lost on the way back. Look before offering to try again.
       const now = await refresh().catch(() => undefined);
       const done = now && settledAs(now, before, to, amount);
@@ -228,7 +239,14 @@ export function useMoney(account: AccountRow, canSign: boolean, opts: { autoMove
       await refresh((x) => x.state.spend.v === r.next.spend.v);
     }
     p(STEP.toBank);
-    const sent = await payToAnchor(acct.current, to, amount, anchor);
+    let sent;
+    try {
+      sent = await payToAnchor(acct.current, to, amount, anchor);
+    } catch (e) {
+      if (!(e instanceof SentForApproval)) throw e;
+      const after = await refresh();
+      return { balance: after?.state.spend.v ?? w.state.spend.v - fromPrivate, waiting: e };
+    }
     p(STEP.wait);
     const after = await refresh();
     return { tx: sent.hash, balance: after?.state.spend.v ?? w.state.spend.v - fromPrivate };
@@ -236,7 +254,7 @@ export function useMoney(account: AccountRow, canSign: boolean, opts: { autoMove
 
   const isOpen = open === true || Boolean(wallet?.registered);
   useEffect(() => {
-    if (!autoMove.current || !wallet || hold || !groupKey || !isOpen || pub === null || running.current) return;
+    if (!autoMove.current || opts.paused || !wallet || hold || !groupKey || !isOpen || pub === null || running.current) return;
     autoMove.current = false;
     if (pub > 0n) void moveIn();
   });

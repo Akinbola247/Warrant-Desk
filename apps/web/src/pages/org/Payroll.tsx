@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { StrKey } from '@stellar/stellar-sdk';
-import type { AccountRow } from '../../lib/client';
+import { type AccountRow, askApproval, signCall, submitSigned } from '../../lib/client';
 import { parseUsdc, plural, usdc, usdcInput, usdcPlain } from '../../lib/format';
 import { useMoney } from '../../lib/money';
 import { useOrg } from '../../lib/queries';
 import { type OrgContext, useOrgContext } from '../../lib/useOrg';
-import { payeeProblem, send, settledAs } from '../../lib/wallet';
+import { STEP, buildSend, payeeProblem, settledAs } from '../../lib/wallet';
+import { isOpenPayment, useRequests } from '../../lib/requests';
+import { Requests } from '../../ui/requests';
 import { Addr, AreaField, Btn, Dialog, Empty, ErrorNote, Failed, Head, Icon, Loading, Note, Table, Tag, TxLink, download, onSubmit, passkeyClosed, useAction } from '../../ui/kit';
 import { HoldNote, MoneyDialogs, type MoneyDialog, MoneyFlow } from '../../ui/money';
 import { NotFound } from '../../ui/shell';
@@ -20,7 +22,8 @@ interface Line {
   /** What is wrong with the line, and where. */
   badTo?: string;
   badAmount?: string;
-  status: 'ready' | 'paying' | 'paid' | 'failed';
+  /** `waiting`: signed, and waiting with the rest of the list for another officer's approval. */
+  status: 'ready' | 'paying' | 'paid' | 'failed' | 'waiting';
   tx?: string;
   error?: string;
 }
@@ -85,12 +88,15 @@ const csvCell = (v: string) => {
 
 function Run({ ctx, account }: { ctx: OrgContext; account: AccountRow }) {
   const m = useMoney(account, ctx.canSign, { autoMove: false });
+  const requests = useRequests(ctx.org.id);
+  const blocked = requests.data?.approvals.find(isOpenPayment);
   const [lines, setLines] = useState<Line[] | null>(null);
   const [pasting, setPasting] = useState(false);
   const [text, setText] = useState('');
   const [open, show] = useState<MoneyDialog>(null);
   const [step, setStep] = useState('');
   const [started, setStarted] = useState(false);
+  const [asked, setAsked] = useState(0);
   const [stopping, setStopping] = useState(false);
   const stop = useRef(false);
   const before = useRef<Set<string> | null>(null);
@@ -106,7 +112,7 @@ function Run({ ctx, account }: { ctx: OrgContext; account: AccountRow }) {
     setPasting(false);
   });
 
-  const left = lines?.filter((l) => l.status !== 'paid') ?? [];
+  const left = lines?.filter((l) => l.status !== 'paid' && l.status !== 'waiting') ?? [];
   const bad = lines?.filter((l) => l.badTo || l.badAmount) ?? [];
   const total = left.reduce((s, l) => s + (l.amount ?? 0n), 0n);
   const grand = lines?.reduce((s, l) => s + (l.amount ?? 0n), 0n) ?? 0n;
@@ -146,16 +152,34 @@ function Run({ ctx, account }: { ctx: OrgContext; account: AccountRow }) {
     for (const l of out) if (l.status !== 'paid') Object.assign(l, { status: 'ready', error: undefined });
     put();
     let state = w.state;
+    // With two approvals on payments, every payment is signed now and the whole list waits as one request.
+    const signed: { line: Line; call: Awaited<ReturnType<typeof signCall>> }[] = [];
     for (const l of out) {
       if (l.status === 'paid') continue;
-      if (stop.current) break;
+      if (stop.current && !signed.length) break;
       l.status = 'paying';
       put();
       try {
-        const r = await send(account, state, l.to, l.amount!, m.groupKey!, setStep);
-        state = r.next;
+        const built = await buildSend(account, state, l.to, l.amount!, m.groupKey!, setStep);
+        setStep(STEP.confirm);
+        const call = await signCall(account, built.call, undefined, signed.at(-1)?.call.prepared);
+        state = built.next;
+        if (call.approval) {
+          signed.push({ line: l, call });
+          l.status = 'waiting';
+          put();
+          continue;
+        }
+        const r = await submitSigned(call);
         Object.assign(l, { status: 'paid', tx: r.hash });
       } catch (e) {
+        if (signed.length) {
+          // Part of a list for approval: nothing is asked until every payment is signed.
+          for (const x of out) if (x.status === 'waiting' || x.status === 'paying') Object.assign(x, { status: 'ready', error: undefined });
+          put();
+          setStep('');
+          throw passkeyClosed(e) ? new Error('The passkey prompt was closed, so nothing was sent for approval. Start again when you are ready.') : e;
+        }
         const closed = passkeyClosed(e);
         Object.assign(l, { status: 'failed', error: closed ? 'The passkey prompt was closed, so this was not sent.' : (e as Error).message });
         put();
@@ -165,6 +189,12 @@ function Run({ ctx, account }: { ctx: OrgContext; account: AccountRow }) {
         state = w.state;
       }
       put();
+    }
+    if (signed.length) {
+      setStep('Asking for approval');
+      await askApproval(account.address, { kind: 'payroll', title: `Payroll: ${plural(signed.length, 'payment')}` }, signed.map((x) => x.call));
+      setAsked(signed.length);
+      await requests.refetch();
     }
     put();
     setStep('');
@@ -181,7 +211,7 @@ function Run({ ctx, account }: { ctx: OrgContext; account: AccountRow }) {
   const reset = () => { setLines(null); setText(''); setStarted(false); run.setError(null); load.setError(null); };
   const paid = lines?.filter((l) => l.status === 'paid').length ?? 0;
   const now = lines?.find((l) => l.status === 'paying');
-  const save = () => download('payroll-results.csv', ['address,amount_usdc,reference,status,transaction', ...lines!.map((l) => [l.to, l.amount === null ? '' : usdcInput(l.amount), l.reference, l.status === 'paid' ? 'paid' : 'not paid', l.tx ?? ''].map(csvCell).join(','))].join('\n'));
+  const save = () => download('payroll-results.csv', ['address,amount_usdc,reference,status,transaction', ...lines!.map((l) => [l.to, l.amount === null ? '' : usdcInput(l.amount), l.reference, l.status === 'paid' ? 'paid' : l.status === 'waiting' ? 'waiting for approval' : 'not paid', l.tx ?? ''].map(csvCell).join(','))].join('\n'));
   const balance = useMemo(() => (avail === undefined ? null : usdcPlain(avail - total)), [avail, total]);
 
   if (m.hold || m.on === false) {
@@ -220,16 +250,19 @@ function Run({ ctx, account }: { ctx: OrgContext; account: AccountRow }) {
   }
 
   const top = run.busy ? <Note tone="info" title={now ? `Paying ${now.n} of ${lines.length}` : 'Getting ready'}>{step && `${step}. `}Keep this page open. If you close it, payments already marked Paid stay paid.</Note>
+    : asked > 0 ? <Note tone="info" title={`${plural(asked, 'payment')} ${asked === 1 ? 'waits' : 'wait'} for approval`}>Payments from this account need two people. Another officer approves the list with their passkey, on the business’s Money page, and then everyone is paid at once. Nothing has left the account yet.</Note>
+    : blocked ? <Note tone="warn" title="A payment from this account is waiting for approval">Payroll can run once it is approved or cancelled: each payment is built from the balance as it will be then.</Note>
     : started && !left.length ? <Note tone="ok" title="Everyone has been paid">{plural(lines.length, 'payment')}, {usdc(grand)}. Each person has been told, without the amount.</Note>
       : started && paid + lines.filter((l) => l.status === 'failed').length > 0 ? <Note tone="warn" title={`${paid} of ${plural(lines.length, 'person', 'people')} paid`}>The other {left.length === 1 ? 'payment is' : 'payments are'} still in your balance: {usdc(total)}. Nobody already paid will be paid twice.</Note>
         : bad.length ? <Note tone="bad" title={`${bad.length} of ${plural(lines.length, 'line')} ${bad.length === 1 ? 'needs' : 'need'} fixing`} action={<Btn sm kind="pri" onClick={reset}>Add a corrected list</Btn>}>Correct them in your file and add it again. Nothing has been paid.</Note>
           : short ? <Note tone="warn" title="Not enough money for this list" action={<Btn sm onClick={() => show('add')}>Add money</Btn>}>You need {usdc(total)} and have {usdc(avail!)} available. Add {usdc(total - avail!)}, or remove some lines.</Note>
             : twice > 0 && <Note tone="warn" title="Someone is on this list more than once">That is fine if you meant it. Each line is paid separately.</Note>;
-  const ready = !bad.length && left.length > 0 && !short && avail !== undefined;
+  const ready = !bad.length && left.length > 0 && !short && avail !== undefined && !blocked;
 
   return (
     <>
       {top}
+      {(blocked || asked > 0) && <Requests orgId={ctx.org.id} account={account} m={m} kinds={['pay', 'withdraw', 'bank', 'payroll']} canSign={ctx.canSign} />}
       <Table
         cols={['Line', 'Pay to', 'Reference', 'Status', 'n:Amount']}
         rows={lines.map((l) => ({
@@ -239,7 +272,7 @@ function Run({ ctx, account }: { ctx: OrgContext; account: AccountRow }) {
             <>{l.to ? <Addr id={l.to} /> : ''}{l.badTo && <span className="fe">{l.badTo}</span>}{l.error && <span className="fe">{l.error}</span>}</>,
             l.reference,
             l.badTo ? <Tag tone="bad">Fix address</Tag> : l.badAmount ? <Tag tone="bad">Fix amount</Tag>
-              : l.status === 'paid' ? <><Tag tone="ok">Paid</Tag> <TxLink tx={l.tx}>Proof</TxLink></> : l.status === 'failed' ? <Tag tone="bad">Not paid</Tag> : l.status === 'paying' ? <Tag tone="info">Paying</Tag> : <Tag>{run.busy ? 'Waiting' : 'Ready'}</Tag>,
+              : l.status === 'paid' ? <><Tag tone="ok">Paid</Tag> <TxLink tx={l.tx}>Proof</TxLink></> : l.status === 'waiting' ? <Tag tone="warn">Waiting for approval</Tag> : l.status === 'failed' ? <Tag tone="bad">Not paid</Tag> : l.status === 'paying' ? <Tag tone="info">Paying</Tag> : <Tag>{run.busy ? 'Waiting' : 'Ready'}</Tag>,
             l.amount === null ? <><span className="neg">{l.typed || 'Missing'}</span><span className="fe">{l.badAmount}</span></> : usdcPlain(l.amount),
           ],
         }))}

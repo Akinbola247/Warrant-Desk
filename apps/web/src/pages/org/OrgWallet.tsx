@@ -8,6 +8,8 @@ import { type OrgContext, useOrgContext } from '../../lib/useOrg';
 import { Btn, Failed, Head, Note, SetupList } from '../../ui/kit';
 import { Activity, HoldNote, MoneyDialogs, type MoneyDialog, MoneyLoading, MoneyPanel } from '../../ui/money';
 import { BankTransfers } from '../../ui/bank';
+import { Requests } from '../../ui/requests';
+import { isOpenPayment, useRequests } from '../../lib/requests';
 import { NotFound } from '../../ui/shell';
 import { CreateAccount } from './CreateAccount';
 
@@ -33,13 +35,16 @@ function Setup({ ctx, detail, on, turnOn, onHide }: { ctx: OrgContext; detail: O
 }
 
 function Money({ ctx, detail, account }: { ctx: OrgContext; detail: OrgDetail; account: AccountRow }) {
-  const m = useMoney(account, ctx.canSign);
+  const business = ctx.org.kind === 'business';
+  const team = business && ctx.org.role !== 'member';
+  const requests = useRequests(ctx.org.id, team);
+  // While a payment waits for approval, the balance must stay as it was proved against.
+  const m = useMoney(account, ctx.canSign, { paused: team && (requests.isPending || Boolean(requests.data?.approvals.some(isOpenPayment))) });
   const [open, show] = useState<MoneyDialog>(null);
   const [seen, mark] = useSeen(ctx.me.user.id);
   const key = `hide-setup-${ctx.org.id}`;
   const access = useAccess(ctx.org.id).data;
   const signer = access?.members.find((x) => x.creator)?.name ?? 'the person who created the account';
-  const business = ctx.org.kind === 'business';
   const verified = detail.verification.status === 'approved';
   const live = account.status === 'deployed';
   return (
@@ -53,6 +58,7 @@ function Money({ ctx, detail, account }: { ctx: OrgContext; detail: OrgDetail; a
       )}
       {live && m.hold !== 'council' && (
         <>
+          {team && <Requests orgId={ctx.org.id} account={account} m={m} kinds={['pay', 'withdraw', 'bank', 'payroll']} canSign={ctx.canSign} />}
           <MoneyPanel m={m} show={show} verified={verified} verifyTo={`/org/${ctx.org.id}?tab=verify`} canVerify={business && ctx.isAdmin} />
           {ctx.canSign && <BankTransfers m={m} onResume={(id) => show(`bankout:${id}`)} />}
           <Activity m={m} show={show}>Payments and payroll from this account will be listed here.</Activity>

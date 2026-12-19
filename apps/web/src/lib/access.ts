@@ -16,7 +16,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { bankAnchor } from './anchor';
 import type { xdr as Xdr } from '@stellar/stellar-sdk';
-import { type AccountRow, api, chain, passkeyRoot, relay } from './client';
+import { type AccountRow, type ContractCall, api, askApproval, chain, passkeyRoot, relay, signCall } from './client';
 
 /** The team policy's "no end" for a member's access. */
 const NO_END = 0xffffffff;
@@ -176,9 +176,9 @@ export async function removeAccess(orgId: string, account: AccountRow, member: A
 const u32 = async (n: number) => (await import('@stellar/stellar-sdk')).xdr.ScVal.scvU32(n);
 
 /** A call to the team policy, made by the account through its `execute`. */
-async function teamCall(account: AccountRow, fn: string, args: Xdr.ScVal[]) {
+async function teamCallOf(account: AccountRow, fn: string, args: Xdr.ScVal[]): Promise<ContractCall> {
   const { Address, xdr } = await import('@stellar/stellar-sdk');
-  return relay(account, {
+  return {
     contract: account.address,
     fn: 'execute',
     args: [
@@ -186,15 +186,64 @@ async function teamCall(account: AccountRow, fn: string, args: Xdr.ScVal[]) {
       xdr.ScVal.scvSymbol(fn),
       xdr.ScVal.scvVec([new Address(account.address).toScVal(), xdr.ScVal.scvU32(0), ...args]),
     ],
-  });
+  };
 }
 
 const endArg = async (until: number | null) => (until === null ? (await import('@stellar/stellar-sdk')).xdr.ScVal.scvVoid() : u32(until));
 
 /**
+ * Whether a change to the account waits for another officer: payments need
+ * two people, and someone besides the creator has access to approve it. The
+ * creator alone can change the account again once nobody else has access.
+ */
+export function changesNeedApproval(access: Access, ledger: number): boolean {
+  const t = access.team;
+  if (!t) return false;
+  return Math.min(t.threshold, 1 + t.members.filter((m) => m.validUntil >= ledger).length) > 1;
+}
+
+/** One change to the account, and what to tell the person while their passkey signs it. */
+interface Step {
+  label: string;
+  call: ContractCall;
+  /** For a rule added for this contract: its id is in the result. */
+  rule?: string;
+}
+
+/**
+ * Makes changes to the account one by one, or, when they need another
+ * officer, signs them all and asks for approval as one request (`after` is
+ * what the API records once they land). Returns the results, or the request.
+ */
+async function apply(account: AccountRow, steps: Step[], approval: { title: string; after: unknown } | null, progress: (step: string) => void) {
+  if (approval) {
+    const signed = [];
+    for (const [i, s] of steps.entries()) {
+      progress(`Confirm with your passkey${steps.length > 1 ? ` (${i + 1} of ${steps.length})` : ''}: ${s.label}`);
+      signed.push(await signCall(account, s.call));
+    }
+    progress('Asking another officer to approve it');
+    return { asked: await askApproval(account.address, { kind: 'team', title: approval.title }, signed, approval.after) };
+  }
+  const { scValToNative, xdr } = await import('@stellar/stellar-sdk');
+  const rules: Record<string, number> = {};
+  for (const s of steps) {
+    progress(`Confirm with your passkey: ${s.label}`);
+    const r = await relay(account, s.call);
+    if (s.rule) rules[s.rule] = Number((scValToNative(xdr.ScVal.fromXDR(r.returnValue!, 'base64')) as { id: number }).id);
+  }
+  return { rules };
+}
+
+/** What became of a change: made, or waiting for another officer's approval. */
+export type Outcome = 'done' | 'asked';
+
+/**
  * Adds `member` to the account's team, or changes when their access ends.
  * `until` is the last ledger of their access; null for no end. Steps already
  * done (by an earlier attempt, or for someone already on the team) are skipped.
+ * When changes to the account need another officer, the steps wait for their
+ * approval and the API records the access once they land.
  */
 export async function giveTeamAccess(
   orgId: string,
@@ -203,8 +252,9 @@ export async function giveTeamAccess(
   member: AccessMember,
   until: number | null,
   progress: (step: string) => void,
-) {
-  const { Address, nativeToScVal, scValToNative, xdr } = await import('@stellar/stellar-sdk');
+  ledger = 0,
+): Promise<Outcome> {
+  const { Address, nativeToScVal, xdr } = await import('@stellar/stellar-sdk');
   const { delegatedSigner, teamParams, teamSetup } = await import('@warrant-desk/chain');
   const personal = member.personal;
   if (!personal) throw new Error(`${member.name} has no account of their own yet. Ask them to sign in once.`);
@@ -217,10 +267,10 @@ export async function giveTeamAccess(
     const [{ walletKeys }, { shareAccountKey }] = await Promise.all([import('./wallet'), import('@warrant-desk/sdk')]);
     sealedKey = shareAccountKey(await walletKeys(account), fromB64(passkey.sealingKey), account.address, passkey.credentialId);
   }
+  const steps: Step[] = [];
   if (!access.team) {
-    progress('Confirm with your passkey: set up the team');
     const setup = teamSetup(access.kind, account.address, chain.contracts, bankAnchor?.webAuthContract);
-    await relay(account, { contract: account.address, fn: 'add_policy', args: [await u32(0), new Address(chain.contracts.team!).toScVal(), teamParams(setup)] });
+    steps.push({ label: 'set up the team', call: { contract: account.address, fn: 'add_policy', args: [await u32(0), new Address(chain.contracts.team!).toScVal(), teamParams(setup)] } });
   }
   const signer = delegatedSigner(personal.address);
   const onTeam = access.team?.members.find((m) => m.address === personal.address);
@@ -228,13 +278,9 @@ export async function giveTeamAccess(
   // The end first, so that access is limited from the moment it starts. An end left
   // from an earlier time on the team is cleared.
   if ((until ?? NO_END) !== (current ?? NO_END) && !(until === null && current === undefined)) {
-    progress('Confirm with your passkey: when their access ends');
-    await teamCall(account, 'set_end', [signer, await endArg(until)]);
+    steps.push({ label: 'when their access ends', call: await teamCallOf(account, 'set_end', [signer, await endArg(until)]) });
   }
-  if (!onTeam) {
-    progress('Confirm with your passkey: add them to the account');
-    await relay(account, { contract: account.address, fn: 'add_signer', args: [await u32(0), signer] });
-  }
+  if (!onTeam) steps.push({ label: 'add them to the account', call: { contract: account.address, fn: 'add_signer', args: [await u32(0), signer] } });
   // The narrow rules a member holds with their passkey, ending with their access.
   const rules: Record<string, number> = {};
   const existing = (await api<{ rules: { id: number; contract: string; credentialId: string }[] }>(`/orgs/${orgId}/access/${member.userId}/rules`)).rules.filter(
@@ -245,46 +291,88 @@ export async function giveTeamAccess(
     if (have) {
       rules[contract] = have.id;
       if ((member.access?.validUntil ?? null) !== until || !member.access) {
-        progress(`Confirm with your passkey: ${scopeLabel(contract).toLowerCase()}, until the same day`);
-        await relay(account, { contract: account.address, fn: 'update_context_rule_valid_until', args: [await u32(have.id), await endArg(until)] });
+        steps.push({ label: `${scopeLabel(contract).toLowerCase()}, until the same day`, call: { contract: account.address, fn: 'update_context_rule_valid_until', args: [await u32(have.id), await endArg(until)] } });
       }
       continue;
     }
-    progress(`Confirm with your passkey: ${scopeLabel(contract).toLowerCase()}`);
-    const r = await relay(account, {
-      contract: account.address,
-      fn: 'add_context_rule',
-      args: [
-        xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('CallContract'), new Address(contract).toScVal()]),
-        nativeToScVal(`m-${passkey.credentialId.slice(0, 6)}-${short(contract)}`, { type: 'string' }),
-        await endArg(until),
-        xdr.ScVal.scvVec([
-          xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('External'), new Address(chain.contracts.webauthnVerifier).toScVal(), xdr.ScVal.scvBytes(Buffer.from(fromB64(passkey.keyData)))]),
-        ]),
-        xdr.ScVal.scvMap([]),
-      ],
+    steps.push({
+      label: scopeLabel(contract).toLowerCase(),
+      rule: contract,
+      call: {
+        contract: account.address,
+        fn: 'add_context_rule',
+        args: [
+          xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('CallContract'), new Address(contract).toScVal()]),
+          nativeToScVal(`m-${passkey.credentialId.slice(0, 6)}-${short(contract)}`, { type: 'string' }),
+          await endArg(until),
+          xdr.ScVal.scvVec([
+            xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('External'), new Address(chain.contracts.webauthnVerifier).toScVal(), xdr.ScVal.scvBytes(Buffer.from(fromB64(passkey.keyData)))]),
+          ]),
+          xdr.ScVal.scvMap([]),
+        ],
+      },
     });
-    rules[contract] = Number((scValToNative(xdr.ScVal.fromXDR(r.returnValue!, 'base64')) as { id: number }).id);
   }
+  const record = { userId: member.userId, credentialId: passkey.credentialId, member: personal.address, validUntil: until, sealedKey };
+  if (changesNeedApproval(access, ledger) && steps.length) {
+    const title = !member.access ? `Give ${member.name} signing access` : until === null ? `${member.name}’s access no longer ends` : `Change when ${member.name}’s access ends`;
+    await apply(account, steps, { title, after: { kind: 'access', body: record } }, progress);
+    return 'asked';
+  }
+  const done = await apply(account, steps, null, progress);
+  Object.assign(rules, 'rules' in done ? done.rules : {});
   progress('Saving the change');
-  await api(`/orgs/${orgId}/access`, { userId: member.userId, credentialId: passkey.credentialId, member: personal.address, validUntil: until, rules, sealedKey });
+  await api(`/orgs/${orgId}/access`, { ...record, rules });
+  return 'done';
 }
 
 /** Takes `member` off the team and removes the rules holding their passkeys, then the record. */
-export async function removeTeamAccess(orgId: string, account: AccountRow, access: Access, member: AccessMember, progress: (step: string) => void) {
+export async function removeTeamAccess(orgId: string, account: AccountRow, access: Access, member: AccessMember, progress: (step: string) => void, ledger = 0): Promise<Outcome> {
   const { nativeToScVal, scValToNative } = await import('@stellar/stellar-sdk');
   const { delegatedSigner, simulate } = await import('@warrant-desk/chain');
   const address = member.access?.member ?? member.personal?.address;
+  const steps: Step[] = [];
   if (address && access.team?.members.some((m) => m.address === address)) {
     const id = Number(scValToNative((await simulate(chain, account.address, 'get_signer_id', [delegatedSigner(address)]))!));
-    progress('Confirm with your passkey: take them off the account');
-    await relay(account, { contract: account.address, fn: 'remove_signer', args: [await u32(0), await u32(id)] });
+    steps.push({ label: 'take them off the account', call: { contract: account.address, fn: 'remove_signer', args: [await u32(0), await u32(id)] } });
   }
   const { rules } = await api<{ rules: { id: number; contract: string }[] }>(`/orgs/${orgId}/access/${member.userId}/rules`);
-  for (const r of rules) {
-    progress(`Confirm with your passkey: remove ${scopeLabel(r.contract).toLowerCase()}`);
-    await relay(account, { contract: account.address, fn: 'remove_context_rule', args: [nativeToScVal(r.id, { type: 'u32' })] });
+  for (const r of rules) steps.push({ label: `remove ${scopeLabel(r.contract).toLowerCase()}`, call: { contract: account.address, fn: 'remove_context_rule', args: [nativeToScVal(r.id, { type: 'u32' })] } });
+  if (changesNeedApproval(access, ledger) && steps.length) {
+    await apply(account, steps, { title: `Remove ${member.name}’s signing access`, after: { kind: 'unaccess', userId: member.userId } }, progress);
+    return 'asked';
   }
+  await apply(account, steps, null, progress);
   progress('Saving the change');
   await api(`/orgs/${orgId}/access/${member.userId}`, undefined, 'DELETE');
+  return 'done';
+}
+
+/**
+ * Sets how many people a payment from the account needs. Raising it is the
+ * creator's alone; lowering it again needs another officer's approval too.
+ */
+export async function setThreshold(account: AccountRow, access: Access, people: number, progress: (step: string) => void, ledger = 0): Promise<Outcome> {
+  const step: Step = { label: people === 1 ? 'let one person pay alone' : `payments need ${people} people`, call: await teamCallOf(account, 'set_threshold', [await u32(people)]) };
+  if (changesNeedApproval(access, ledger)) {
+    await apply(account, [step], { title: people === 1 ? 'Let one person pay alone' : `Payments need ${people} people`, after: undefined }, progress);
+    return 'asked';
+  }
+  await apply(account, [step], null, progress);
+  return 'done';
+}
+
+/**
+ * Why payments cannot be set to need two people yet, if they cannot: every
+ * officer has to be on the team (access given the earlier way would let them
+ * pay alone), and two of them besides the creator, so that one officer can
+ * never hold the account up alone.
+ */
+export function twoPeopleBlocker(access: Access, ledger: number): string | null {
+  if (access.kind !== 'business' || !access.team) return 'Give an officer signing access first.';
+  const older = access.members.filter(isOlderAccess);
+  if (older.length) return `Renew ${older.map((m) => m.name).join(' and ')}’s access first: access given the earlier way lets them pay alone.`;
+  const others = access.team.members.filter((m) => m.validUntil >= ledger).length;
+  if (others < 2) return `Give at least two officers signing access first${others ? ' (one so far)' : ''}. With only one, they alone could hold up every change.`;
+  return null;
 }

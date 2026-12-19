@@ -22,6 +22,7 @@ import {
 import { type ArchiveRow, ChainError, read, simulate, tokenCalls, walletFromEvents, type WalletView } from '@warrant-desk/chain';
 import { ApiError, type AccountRow, api, cachedRoot, chain, relay, rootSecret } from './client';
 import { credentialOf, hexToBytes } from './registry';
+import { usdc } from './format';
 import { onLock } from './wallet-lock';
 
 const TOKEN = chain.contracts.token;
@@ -275,8 +276,11 @@ export async function activatePayments(account: AccountRow, progress: Progress):
 
 export const merge = (account: AccountRow) => relay(account, calls.merge(account.address));
 
-/** Sends a confidential payment. The amount is visible only to the two parties (and, under a warrant, to its authority). */
-export async function send(account: AccountRow, state: WalletState, to: string, amount: bigint, groupKey: string, progress: Progress) {
+/**
+ * Builds and proves a confidential payment from `state`, without sending it.
+ * `next` is the balance once it lands, for the payment after it.
+ */
+export async function buildSend(account: AccountRow, state: WalletState, to: string, amount: bigint, groupKey: string, progress: Progress) {
   guardSpendable(amount, state.spend.v);
   progress(STEP.check);
   const [fromOk, toOk] = await Promise.all([authorized(account.address), authorized(to)]);
@@ -289,9 +293,16 @@ export async function send(account: AccountRow, state: WalletState, to: string, 
   const built = buildTransfer(k, state, amount, { pvk: pointFromBytes(recipient.pvk), auditorKey: key }, key);
   progress(STEP.encrypt);
   const proof = await (await getProver()).prove('transfer', built.inputs);
+  return { call: calls.transfer(account.address, to, built.payload, proof), next: built.next };
+}
+
+/** Sends a confidential payment. The amount is visible only to the two parties (and, under a warrant, to its authority). */
+export async function send(account: AccountRow, state: WalletState, to: string, amount: bigint, groupKey: string, progress: Progress) {
+  const { call, next } = await buildSend(account, state, to, amount, groupKey, progress);
   progress(STEP.confirm);
-  const r = await relay(account, calls.transfer(account.address, to, built.payload, proof));
-  return { ...r, next: built.next };
+  // The amount stays out of the request: the officers who approve read it from the payment itself.
+  const r = await relay(account, call, undefined, { kind: 'pay', title: 'A private payment' });
+  return { ...r, next };
 }
 
 /**
@@ -304,7 +315,7 @@ export async function payToAnchor(account: AccountRow, to: string, amount: bigin
     contract: chain.contracts.usdc,
     fn: 'transfer',
     args: [new Address(account.address).toScVal(), new Address(to).toScVal(), nativeToScVal(amount, { type: 'i128' })],
-  }, anchor);
+  }, anchor, { kind: 'bank', title: `Send ${usdc(amount)} to a bank` });
 }
 
 /** Moves confidential funds back to a public USDC balance (the amount is public). */
@@ -319,6 +330,7 @@ export async function withdraw(account: AccountRow, state: WalletState, to: stri
   progress(STEP.prove);
   const proof = await (await getProver()).prove('withdraw', built.inputs);
   progress(STEP.confirm);
-  const r = await relay(account, calls.withdraw(account.address, to, amount, built.payload, proof));
+  const out = to === account.address ? 'Move ' + usdc(amount) + ' out of the private balance' : `Withdraw ${usdc(amount)}`;
+  const r = await relay(account, calls.withdraw(account.address, to, amount, built.payload, proof), undefined, { kind: 'withdraw', title: out });
   return { ...r, next: built.next };
 }

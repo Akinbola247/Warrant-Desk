@@ -138,6 +138,11 @@ export class Relayer {
     }
   }
 
+  /** Whether this user may have the call relayed, without counting it against their quota. */
+  async allows(call: Call, userId: string | null): Promise<boolean> {
+    return this.configured && this.policy(call, userId);
+  }
+
   async prepare(call: Call, userId: string | null): Promise<Prepared> {
     await this.check(call, userId);
     const source = await this.account(this.channels[0].publicKey());
