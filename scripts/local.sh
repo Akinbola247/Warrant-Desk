@@ -79,6 +79,7 @@ contracts() {
   theirs=$(node -p "require('./deployments/testnet.json').roles.admin")
   if [ -n "$mine" ] && [ "$mine" = "$theirs" ] && [ -z "${FRESH:-}" ]; then
     echo "Using your contracts in deployments/testnet.json"
+    team_contract
   else
     local before s
     before=$(node -p "require('./deployments/testnet.json').contracts.registry")
@@ -95,6 +96,28 @@ contracts() {
       fi
     done
   fi
+}
+
+# Contracts deployed before the team policy existed lack it, and without it a
+# business's officers cannot sign with their own accounts or approve payments.
+# Adds just that contract to your own deployment; the rest stays as it is.
+team_contract() {
+  [ -n "$(node -p "require('./deployments/testnet.json').contracts.team || ''")" ] && return 0
+  local mine team
+  mine=$("$STELLAR" keys address wd-admin 2>/dev/null || true)
+  [ -n "$mine" ] && [ "$mine" = "$(node -p "require('./deployments/testnet.json').roles.admin")" ] || return 0
+  echo "Adding the team policy contract to your deployment"
+  team=$("$STELLAR" contract deploy --network testnet --source wd-admin --alias wd-team \
+    --wasm contracts/wasm/wd_team.wasm 2>"$RUN/team.log" | tail -1) || { cat "$RUN/team.log"; die "Deploying the team policy failed."; }
+  [[ "$team" =~ ^C[A-Z2-7]{55}$ ]] || { cat "$RUN/team.log"; die "Deploying the team policy failed."; }
+  python3 - "$team" <<'PY'
+import json, sys
+p = 'deployments/testnet.json'
+d = json.load(open(p))
+d['contracts']['team'] = sys.argv[1]
+open(p, 'w').write(json.dumps(d, indent=2) + '\n')
+PY
+  echo "Team policy: $team"
 }
 
 # The three nodes this machine runs, written into the deployment so that a
@@ -180,6 +203,7 @@ start() {
   mkdir -p "$RUN"
   ports_free
   services_up
+  team_contract
   api_env
   if running api; then echo "API already running"; else
     (cd apps/api; nohup npx tsx src/main.ts >> "$RUN/api.log" 2>&1 < /dev/null & echo $! > "$RUN/api.pid")

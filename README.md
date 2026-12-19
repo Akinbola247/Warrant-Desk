@@ -169,7 +169,7 @@ git clone <this repository> warrant-desk && cd warrant-desk
 scripts/local.sh setup
 ```
 
-This installs the packages, starts Postgres and the mail catcher, and creates your own Stellar testnet keys (`wd-admin`, `wd-kyc`, `wd-desk`, `wd-operator`, three relayer channels and three node keys, funded by friendbot). It then deploys your own copy of the seven contracts, which takes a few minutes, and writes their addresses into `deployments/testnet.json`. It also lists your three nodes there, so custodians can switch them on from the web app.
+This installs the packages, starts Postgres and the mail catcher, and creates your own Stellar testnet keys (`wd-admin`, `wd-kyc`, `wd-desk`, `wd-operator`, three relayer channels and three node keys, funded by friendbot). It then deploys your own copy of the contracts, including the team policy that business officers sign through, which takes a few minutes, and writes their addresses into `deployments/testnet.json`. It also lists your three nodes there, so custodians can switch them on from the web app.
 
 #### 2. Start
 
@@ -240,6 +240,19 @@ scripts/council-local.sh seat --owner operator@example.org --country GB \
 3. About three minutes after the period ends, as the authority, open the warrant and choose **Open records**. Your browser asks two nodes for their parts, checks every proof and every amount against the chain, and shows the payments. You can download them as a CSV.
 4. As the holder, **Record requests** shows who looked, when and under which warrant. Everyone can see the filing, the votes and the disclosure on the public log.
 5. If money is at risk, as the authority, open the warrant and choose **Ask Warrant Desk to block it**, with a reason for the public record. As the operator, **Restrictions → Requests → Block the account**, or decline with an answer. The holder and the authority are emailed (see http://localhost:8025), and the holder can no longer send, receive or withdraw. **Restrictions → Unblock** lifts it.
+
+#### 8. Officers, two approvals and the bank
+
+You need a business with an active council (steps 3 and 4, or the shortcut), and three people: the business's owner and two officers.
+
+1. **Officers.** As the business's owner, open the business, **People → Invite someone**, choose **Officer**, and invite two more emails. Open each invitation from http://localhost:8025, and join with a new passkey.
+2. **The business account.** As the owner, open the business's wallet, **Create the account**, then **Turn on** private payments.
+3. **Give access.** As the owner, **Signing → Give access** on each officer's row. You can choose a last day; their access then ends by itself. Each officer then signs for the business with their own account.
+4. **Two people for a payment.** Under **Approvals for payments**, choose **Require two people**. One of the officers approves this change on their own **Signing** page.
+5. **Pay.** As anyone with access, send or withdraw from the business's wallet. It shows **Waiting for approval**. As another officer, open the business's wallet: the request shows the amount, decrypted in your browser, and **Approve** sends it. Payroll, once the business is verified (step 6), asks for one approval for the whole run.
+6. **The bank.** On the business's wallet, **Add money → A bank account**, or **Withdraw → To a bank**. The Stellar Development Foundation's test anchor opens its own form in a small window. It moves test money only. With two people required, a withdrawal to the bank waits for approval like any other payment.
+
+If you set up an earlier copy of Warrant Desk on this machine, `scripts/local.sh start` adds the team policy contract to your deployment by itself.
 
 #### Your own Postgres
 

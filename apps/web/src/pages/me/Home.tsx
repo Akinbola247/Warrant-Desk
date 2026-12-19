@@ -55,9 +55,9 @@ function Account({ me, account }: { me: Me; account: AccountRow }) {
           items={[
             { title: 'Create your account', body: account.status === 'deployed' ? 'Done. Your passkey opens it.' : 'It is being created on Stellar. Your passkey opens it.', done: account.status === 'deployed', waiting: true },
             {
-              title: 'Turn on private payments', done: m.on === true, waiting,
+              title: 'Turn on private payments', done: m.on === true, waiting: waiting || m.on === null,
               body: `Lets people pay you${test ? ', and adds 10 test USDC so you can try sending. Your device asks for your passkey three times.' : '. Your device asks for your passkey.'}`,
-              action: !waiting && <Btn sm kind="pri" disabled={m.busy} onClick={() => show('turnon')}>Turn on</Btn>,
+              action: !waiting && m.on === false && <Btn sm kind="pri" disabled={m.busy} onClick={() => show('turnon')}>Turn on</Btn>,
             },
             {
               title: 'Send your first payment', done: sent, body: test ? 'Try a small amount. It is test money.' : 'Try a small amount first.',

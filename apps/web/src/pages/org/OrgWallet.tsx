@@ -22,7 +22,7 @@ function Setup({ ctx, detail, on, turnOn, onHide }: { ctx: OrgContext; detail: O
   const signers = access?.members.filter((m) => m.creator || m.access).length ?? 0;
   const items = [
     { title: 'Create the business account', body: `An account on Stellar for ${ctx.org.legal_name}.`, done: ctx.account?.status === 'deployed', waiting: true },
-    { title: 'Turn on private payments', body: 'Lets people pay the business, and lets it pay them.', done: on === true, waiting: !turnOn, action: turnOn && <Btn sm kind="pri" onClick={turnOn}>Turn on</Btn> },
+    { title: 'Turn on private payments', body: 'Lets people pay the business, and lets it pay them.', done: on === true, waiting: !turnOn || on === null, action: on === false && turnOn && <Btn sm kind="pri" onClick={turnOn}>Turn on</Btn> },
     { title: 'Verify your own identity', body: 'The person who sends the business details must be verified. About 2 minutes.', done: me || done, action: <Btn sm to="/verify">Verify</Btn> },
     {
       title: 'Send the business details', done, waiting: v.status === 'pending',

@@ -86,7 +86,8 @@ export function useMoney(account: AccountRow, canSign: boolean, opts: { autoMove
     let gone = false;
     onChainAccount(address)
       .then((row) => !gone && setOpen(forcedOpen.current || Boolean(row)))
-      .catch(() => undefined);
+      // Unknown after an error: offer turning on, which checks again.
+      .catch(() => !gone && setOpen((o) => o ?? false));
     const onOpen = (e: Event) => {
       if ((e as CustomEvent<string>).detail !== address) return;
       forcedOpen.current = true;
