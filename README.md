@@ -31,8 +31,6 @@ Each step below happened on the live deployment and can be checked on stellar.ex
 | Two nodes attest their part of the disclosure, and the warrant is disclosed | 18 Dec | [45e7ab61…](https://stellar.expert/explorer/testnet/tx/45e7ab611b09086eb3ab368b585038a2176e5ef0b36f8f6f119d9240a6c67d64) |
 | Seven more authorities are accredited by custodian vote | 18 Dec | [e148ad20…](https://stellar.expert/explorer/testnet/tx/e148ad205b1c1df1349051cbfb5b7cf487d08e763ac04a1d533c417adff73867) |
 
-Not on the live deployment yet: blocking an account, an authority's request to block, and a warrant refused because the account is verified in another country. All three run in the [local run-through](#7-a-warrant-end-to-end) and are covered by tests.
-
 > **What the proofs do not guarantee yet.** The confidential token's proofs are UltraHonk proofs in the non-zero-knowledge flavour, because that is the only flavour Soroban's verifier accepts today. Stellar's documentation says: "The current verifier accepts only non-zero-knowledge UltraHonk proofs, so OpenZeppelin does not guarantee that proofs keep balances and amounts private" ([Stellar privacy docs](https://developers.stellar.org/docs/build/apps/privacy); [OpenZeppelin's notes](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/packages/confidential/README.md)). Amounts and balances are encrypted on-chain, but a proof may still leak something about them. Nethermind is building the zero-knowledge verifier; OpenZeppelin says adopting it changes the proving recipe and the verifier dependency, not the circuits or the verification keys. Until then, this is a testnet system and should not hold real money.
 
 ## What it offers
