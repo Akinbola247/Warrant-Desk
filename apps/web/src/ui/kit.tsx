@@ -373,7 +373,7 @@ export function Flow({ steps, plan = [], error, onRetry, onStop }: { steps: stri
           const last = i === steps.length - 1;
           return <li key={i} className={last ? (error ? 'bad' : 'now') : 'done'}><span className="dot">{!last && <Icon name="check" size={13} />}</span>{s}</li>;
         })}
-        {left.map((s) => <li key={s}><span className="dot" />{s}</li>)}
+        {left.map((s, i) => <li key={`left-${i}`}><span className="dot" />{s}</li>)}
       </ol>
       {error ? <ErrorNote error={error} /> : null}
       {error && (onRetry || onStop) ? <div className="acts">{onRetry && <Btn sm kind="pri" onClick={onRetry}>Try again</Btn>}{onStop && <Btn sm onClick={onStop}>Stop</Btn>}</div> : null}
