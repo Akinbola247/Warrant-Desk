@@ -20,7 +20,7 @@ import { invoke } from '@warrant-desk/chain';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
 import { NotConfigured } from './mailer.js';
-import { Self, type VerificationCompleted, documentCountry, subjectKeys } from './self.js';
+import { Self, SelfApiError, type VerificationCompleted, documentCountry, subjectKeys } from './self.js';
 
 export type Subject = { userId: string } | { orgId: string };
 
@@ -169,7 +169,12 @@ export class Kyc {
     if (!this.self) return;
     const v = (await this.db.query(`select id, status, session_id, reason from verifications where external_user_id = $1`, [`user-${userId}`])).rows[0];
     if (!v?.session_id || !['not_started', 'pending', 'retry'].includes(v.status)) return;
-    const s = await this.self.session(v.session_id);
+    // A session Self no longer knows, such as one opened with the other
+    // environment's key, can never finish: it counts as expired.
+    const s = await this.self.session(v.session_id).catch((err) => {
+      if (err instanceof SelfApiError && err.status === 404) return { status: 'expired' as const };
+      throw err;
+    });
     const next =
       s.status === 'valid'
         ? { status: 'pending', reason: null }
@@ -189,7 +194,10 @@ export class Kyc {
            and updated_at > now() - interval '1 day'`,
       )
     ).rows;
-    for (const v of open) await this.refresh(v.user_id);
+    // One session that cannot be read must not hold up everyone after it.
+    let failed: unknown;
+    for (const v of open) await this.refresh(v.user_id).catch((err) => { failed ??= err; });
+    if (failed) throw failed;
     return open.length;
   }
 

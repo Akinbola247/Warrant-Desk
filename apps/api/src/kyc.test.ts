@@ -137,6 +137,25 @@ describe('people, through Self', () => {
     await expect(kyc.start(user)).rejects.toMatchObject({ status: 409 } satisfies Partial<KycError>);
   }, 120_000);
 
+  it('asks again when Self no longer knows a session, without holding up anyone else', async () => {
+    const stale = await person('stale@example.org');
+    const fresh = await person('fresh@example.org');
+    const api = selfApi();
+    const kyc = new Kyc(db, cfg, { self: api.client, writePolicy: async () => 'unused' });
+    await kyc.start(stale.user);
+    await kyc.start(fresh.user);
+    const [first, second] = [...api.sessions.keys()];
+    // The first was opened with another key (Self answers 404); the second has finished.
+    api.sessions.delete(first);
+    api.sessions.get(second)!.status = 'valid';
+
+    await kyc.refreshOpen();
+    expect(await kyc.status({ userId: stale.user })).toMatchObject({ status: 'retry', reason: expect.stringMatching(/ran out of time/) });
+    expect((await kyc.status({ userId: fresh.user })).status).toBe('pending');
+    // Asking again opens a new session.
+    expect((await kyc.start(stale.user)).url).toMatch(/^https:\/\/verify\.self\.xyz\//);
+  });
+
   it('moves people verified at the basic tier to the full tier, and retries one whose write failed', async () => {
     const { user, account } = await person('basic@example.org');
     await db.query(
