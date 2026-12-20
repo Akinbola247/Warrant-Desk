@@ -135,7 +135,7 @@ Open [warrant-desk.fly.dev](https://warrant-desk.fly.dev).
 4. **Use the confidential wallet.** Pay another account, and withdraw. The amounts you send are encrypted on-chain: look the transaction up on stellar.expert and you see commitments, not the amount.
 5. **Identity.** The live site verifies people with Self from a real electronic passport (the kind with a chip), scanned with the Self app on a phone that has NFC. Self shares only that you are 18 or over and not sanctioned, and the passport's country; never your name, number or photo. Each check costs the operator Self credits, and the site runs on Stellar's test network. Verifying lifts the monthly limit. On your own machine the compliance desk (you) verifies people instead.
 
-You can set up a business of your own on the live site straight away: **Add an organization → Set up a business**. Authorities and custodians apply from a verified account, and the operator checks each application before it joins, so to try those roles quickly, use Option B.
+You can set up a business of your own on the live site straight away: **Add an organization → Set up a business**. Authorities and custodians apply with their papers, and the operator checks each application before it joins, so to try those roles quickly, use Option B.
 
 You can check the running system yourself. This reads only public endpoints and changes nothing:
 
@@ -265,7 +265,7 @@ DATABASE_URL=postgres://localhost/warrant_desk scripts/local.sh setup
 DATABASE_URL=postgres://localhost/warrant_desk scripts/local.sh start
 ```
 
-#### Self on your machine, optional
+#### Self on your machine
 
 With `SELF_API_KEY`, `SELF_FLOW_ID` and `SELF_WEBHOOK_SECRET` in `apps/api/.env`, people verify with the Self app instead of the compliance desk. Self's webhook needs a public address for your API, such as a tunnel to port 8080. Setting up a flow is described in [API configuration](#api-configuration). A server that uses Self never takes requests for the desk.
 
