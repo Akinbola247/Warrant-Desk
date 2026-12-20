@@ -8,7 +8,7 @@
 import {
   Address, Asset, BASE_FEE, Contract, Horizon, Keypair, Operation, TransactionBuilder, nativeToScVal, rpc,
 } from '@stellar/stellar-sdk';
-import { rpcServer } from '@warrant-desk/chain';
+import { horizonServer, rpcServer } from '@warrant-desk/chain';
 import type { Config } from './config.js';
 import { type Db, inTx } from './db.js';
 
@@ -42,7 +42,7 @@ function staleSequence(err: unknown): boolean {
 
 export class Faucet {
   private static queue: Promise<unknown> = Promise.resolve();
-  private readonly horizon = new Horizon.Server(HORIZON);
+  private readonly horizon = horizonServer(HORIZON);
   private readonly usdc = new Asset('USDC', USDC_ISSUER);
 
   constructor(

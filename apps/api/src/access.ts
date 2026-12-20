@@ -17,8 +17,8 @@
  * The API records access only after checking the rules on-chain, and stops
  * recording it only once they are gone, so its view follows the account.
  */
-import { Contract, rpc, scValToNative, type xdr } from '@stellar/stellar-sdk';
-import { NO_END, type Team, anchorFor, passkeyKeyData, read, readTeam } from '@warrant-desk/chain';
+import { Contract, scValToNative, type xdr } from '@stellar/stellar-sdk';
+import { NO_END, type Team, anchorFor, passkeyKeyData, read, readTeam, rpcServer } from '@warrant-desk/chain';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
 import { uncompressedFromCose } from './accounts.js';
@@ -129,7 +129,7 @@ export async function stillMember(cfg: Config, account: string, member: string):
 
 /** The id the account will give its next rule: every rule it has had is below it. */
 async function nextRuleId(cfg: Config, account: string): Promise<number> {
-  const r = await new rpc.Server(cfg.chain.rpcUrl).getLedgerEntries(new Contract(account).getFootprint());
+  const r = await rpcServer(cfg.chain).getLedgerEntries(new Contract(account).getFootprint());
   const entry = r.entries[0];
   if (!entry) throw new Error(`account ${account} is not on the ledger`);
   // The instance's storage map is keyed by the account's storage enum; the

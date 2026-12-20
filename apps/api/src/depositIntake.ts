@@ -9,7 +9,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import {
   Address, Asset, BASE_FEE, Contract, Horizon, Keypair, Operation, TransactionBuilder, nativeToScVal, rpc,
 } from '@stellar/stellar-sdk';
-import { rpcServer } from '@warrant-desk/chain';
+import { horizonServer, rpcServer } from '@warrant-desk/chain';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
 
@@ -73,7 +73,7 @@ export class DepositIntake {
     private log?: Logger,
   ) {
     const net = cfg.chain.network;
-    this.horizon = new Horizon.Server(HORIZON[net] ?? HORIZON.testnet);
+    this.horizon = horizonServer(HORIZON[net] ?? HORIZON.testnet);
     const issuer = USDC_ISSUER[net] ?? USDC_ISSUER.testnet;
     this.usdc = new Asset('USDC', issuer);
     this.key = envelopeKey(cfg);

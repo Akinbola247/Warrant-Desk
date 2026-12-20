@@ -16,7 +16,7 @@
  */
 import { createHash } from 'node:crypto';
 import { type FeeBumpTransaction, Keypair, Operation, SorobanDataBuilder, type Transaction, TransactionBuilder, rpc, scValToNative, xdr } from '@stellar/stellar-sdk';
-import { AnchorClient, type Deployment, anchorFor, patiently, stroopsOf, tokenClaims, unanswered, withdrawDestination } from '@warrant-desk/chain';
+import { AnchorClient, type Deployment, anchorFor, patiently, rpcServer, stroopsOf, tokenClaims, unanswered, withdrawDestination } from '@warrant-desk/chain';
 import type { PoolClient } from 'pg';
 import type { Db } from './db.js';
 import { NotConfigured } from './mailer.js';
@@ -77,7 +77,7 @@ export class Relayer {
     private readonly channels: Keypair[],
     private readonly policy: RelayPolicy,
   ) {
-    this.server = new rpc.Server(net.rpcUrl);
+    this.server = rpcServer(net);
   }
 
   get configured() {

@@ -2,7 +2,7 @@
  * Calling Warrant Desk's contracts. Clients are built from the contract spec
  * stored on-chain, so arguments are plain JS values.
  */
-import { Account, Contract, Keypair, TransactionBuilder, contract, rpc, xdr } from '@stellar/stellar-sdk';
+import { Account, Contract, Horizon, Keypair, TransactionBuilder, contract, rpc, xdr } from '@stellar/stellar-sdk';
 
 export interface Network {
   rpcUrl: string;
@@ -10,6 +10,22 @@ export interface Network {
 }
 
 export type Client = contract.Client & Record<string, (args?: Record<string, unknown>) => Promise<contract.AssembledTransaction<unknown>>>;
+
+/**
+ * How long one request to Stellar may take. Without a limit, a connection that
+ * died without closing waits for the operating system to give up, which can
+ * take ten minutes; with one, the request fails and is asked again.
+ */
+export const RPC_TIMEOUT_MS = 30_000;
+
+export const rpcServer = (net: Network) => new rpc.Server(net.rpcUrl, { timeout: RPC_TIMEOUT_MS });
+
+/** A Horizon client with the same limit. Submitting keeps the SDK's own, longer one. */
+export function horizonServer(url: string): Horizon.Server {
+  const server = new Horizon.Server(url);
+  server.httpClient.defaults.timeout = RPC_TIMEOUT_MS;
+  return server;
+}
 
 const cache = new Map<string, Promise<Client>>();
 
@@ -21,6 +37,7 @@ export function client(net: Network, contractId: string, signer?: Keypair): Prom
     const opts: contract.ClientOptions = {
       contractId,
       rpcUrl: net.rpcUrl,
+      server: rpcServer(net),
       networkPassphrase: net.networkPassphrase,
       publicKey: signer?.publicKey(),
       ...(signer ? contract.basicNodeSigner(signer, net.networkPassphrase) : {}),
@@ -120,14 +137,13 @@ export async function preview<T>(net: Network, contractId: string, signer: Keypa
   return check<T>(method, await patiently(() => c[method](args)));
 }
 
-export const rpcServer = (net: Network) => new rpc.Server(net.rpcUrl);
 
 /**
  * Simulates a call from raw arguments, for contracts without an on-chain
  * spec (the Stellar Asset Contract): no signature, no fee, nothing sent.
  */
 export async function simulate(net: Network, contractId: string, method: string, args: xdr.ScVal[]): Promise<xdr.ScVal | undefined> {
-  const server = new rpc.Server(net.rpcUrl);
+  const server = rpcServer(net);
   const tx = new TransactionBuilder(new Account(Keypair.random().publicKey(), '0'), { fee: '100', networkPassphrase: net.networkPassphrase })
     .addOperation(new Contract(contractId).call(method, ...args))
     .setTimeout(30)

@@ -17,7 +17,7 @@
  * moves money per account, and no other spending from it meanwhile.
  */
 import { Address, rpc, scValToNative, xdr } from '@stellar/stellar-sdk';
-import { type Need, type Team, addressCredentials, callContexts, meets, mergeSigned, needFor, patiently, peopleSigned, signedBy } from '@warrant-desk/chain';
+import { type Need, type Team, addressCredentials, rpcServer, callContexts, meets, mergeSigned, needFor, patiently, peopleSigned, signedBy } from '@warrant-desk/chain';
 import type { FastifyBaseLogger } from 'fastify';
 import { teamOf } from './access.js';
 import type { Config } from './config.js';
@@ -100,7 +100,7 @@ export class Approvals {
     private readonly afterSent: (row: ApprovalRow) => Promise<void> = async () => undefined,
     private readonly readTeam: (account: string) => Promise<Team | null> = (a) => teamOf(cfg, a),
   ) {
-    this.server = new rpc.Server(cfg.chain.rpcUrl);
+    this.server = rpcServer(cfg.chain);
   }
 
   /** The account's team, read at most every ten seconds unless `fresh`. */

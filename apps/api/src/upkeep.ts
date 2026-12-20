@@ -15,7 +15,7 @@
  * `ttl_watch`, for the operator console.
  */
 import { Address, Contract, rpc, xdr } from '@stellar/stellar-sdk';
-import type { Deployment } from '@warrant-desk/chain';
+import { type Deployment, rpcServer } from '@warrant-desk/chain';
 import type { Db } from './db.js';
 import type { Relayer } from './relayer.js';
 
@@ -99,7 +99,7 @@ export class Upkeep {
     private readonly chain: Deployment,
     private readonly relayer: Relayer,
   ) {
-    this.server = new rpc.Server(chain.rpcUrl);
+    this.server = rpcServer(chain);
   }
 
   /** Contract instances and code to keep alive, labelled for people. */
