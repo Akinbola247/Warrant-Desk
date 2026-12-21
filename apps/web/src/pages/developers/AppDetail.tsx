@@ -17,7 +17,7 @@ import {
 import { NotFound } from '../../ui/shell';
 import { Code, KeyReveal, OriginsField, Stat, parseOrigins } from './parts';
 
-const TABS = ['start', 'keys', 'accounts', 'events', 'webhooks', 'team', 'usage', 'settings'] as const;
+const TABS = ['start', 'keys', 'webhooks', 'accounts', 'events', 'usage', 'team', 'settings'] as const;
 type Tab = (typeof TABS)[number];
 
 const xlm = (stroops: string | number) => `${(Number(stroops) / 1e7).toLocaleString('en-GB', { maximumFractionDigits: 4 })} XLM`;
@@ -46,9 +46,9 @@ export default function AppDetail() {
               </Note>
             )}
             {d.app.status === 'closed' && <Note tone="mut" title="This app is closed">Its keys and webhooks no longer work. People keep their accounts and money, and can still use them through Warrant Desk.</Note>}
-            <Tabs value={tab} onChange={setTab} tabs={[
-              ['start', 'Get started'], ['keys', 'API keys'], ['accounts', 'Accounts', d.stats.accounts || undefined], ['events', 'Events'],
-              ['webhooks', 'Webhooks', d.stats.failed_deliveries || undefined], ['team', 'Team'], ['usage', 'Usage'], ['settings', 'Settings'],
+            <Tabs fold="In this app" value={tab} onChange={setTab} tabs={[
+              ['start', 'Get started'], ['keys', 'API keys'], ['webhooks', 'Webhooks', d.stats.failed_deliveries || undefined],
+              ['accounts', 'Accounts', d.stats.accounts || undefined], ['events', 'Events'], ['usage', 'Usage'], ['team', 'Team'], ['settings', 'Settings'],
             ]} />
             {tab === 'start' && <Start d={d} go={setTab} />}
             {tab === 'keys' && <Keys d={d} admin={admin} />}

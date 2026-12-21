@@ -1,5 +1,5 @@
 /** The frames pages sit in: the signed-in app, the public site, and sign-in. */
-import { type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, chain, signOut } from '../lib/client';
@@ -30,12 +30,15 @@ export function useSignOut() {
 // ---------------------------------------------------------------- the signed-in app
 
 function NavLinks({ items, bar }: { items: NavItem[]; bar?: boolean }) {
-  return items.map((i) => (
-    <NavLink key={i.to} to={i.to} end={i.end} data-tour={bar ? undefined : `nav-${i.to.split('/').length === 3 && i.to.startsWith('/org/') ? 'organization' : i.to.split('/').pop()}`}>
-      <Icon name={i.icon} size={20} />
-      <span>{i.label}</span>
-      {i.badge ? <i aria-label={`${i.badge} waiting`}>{i.badge}</i> : null}
-    </NavLink>
+  return items.map((i, n) => (
+    <Fragment key={i.to}>
+      {!bar && i.sep && n > 0 && <hr className="nsep" />}
+      <NavLink to={i.to} end={i.end} data-tour={bar ? undefined : `nav-${i.to.split('/').length === 3 && i.to.startsWith('/org/') ? 'organization' : i.to.split('/').pop()}`}>
+        <Icon name={i.icon} size={20} />
+        <span>{i.label}</span>
+        {i.badge ? <i aria-label={`${i.badge} waiting`}>{i.badge}</i> : null}
+      </NavLink>
+    </Fragment>
   ));
 }
 
@@ -278,28 +281,83 @@ export function AppShell() {
 
 const JUMPS: [string, string][] = [['how', 'How it works'], ['sees', 'Who sees what'], ['does', 'What you can do'], ['faq', 'Questions']];
 
+interface MenuLink { to: string; label: string; about: string; icon: IconName }
+const DEV_MENU: MenuLink[] = [
+  { to: '/developers/docs', label: 'Documentation', about: 'Add private USDC payments to your own product', icon: 'doc' },
+  { to: '/developers/docs#quickstart', label: 'Quickstart', about: 'An account, a balance and a payment in a few lines', icon: 'code' },
+  { to: '/developers', label: 'Your apps', about: 'Keys, webhooks, accounts and usage', icon: 'key' },
+];
+const PUB_MENU: MenuLink[] = PUBLIC_NAV.map((i) => ({ to: i.to, label: i.label, about: i.about ?? '', icon: i.icon }));
+
+/** One heading of the site header that opens a short menu of pages. */
+function HeadMenu({ label, here, items, wide }: { label: string; here: boolean; items: MenuLink[]; wide?: boolean }) {
+  const { pathname } = useLocation();
+  const { open, setOpen, ref } = usePopover();
+  useEffect(() => setOpen(false), [pathname, setOpen]);
+  return (
+    <div className="hm" ref={ref}>
+      <button type="button" className="plnk" aria-expanded={open} aria-current={here ? 'page' : undefined} onClick={() => setOpen(!open)}>
+        {label}<Icon name="down" size={16} />
+      </button>
+      {open && (
+        <div className={`dd hmp${wide ? ' wide' : ''}`}>
+          {items.map((i) => (
+            <Link key={i.to} to={i.to} aria-current={pathname === i.to ? 'page' : undefined} onClick={() => setOpen(false)}>
+              <Icon name={i.icon} size={18} /><b>{i.label}</b><small>{i.about}</small>
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SiteHeader({ landing }: { landing?: boolean }) {
   const me = useMe().data;
   const { pathname } = useLocation();
   const { open, setOpen, ref } = usePopover<HTMLElement>();
   useEffect(() => setOpen(false), [pathname, setOpen]);
-  const links = (
-    <>
-      {landing && JUMPS.map(([k, l]) => <a key={k} className="plnk" href={`#${k}`} onClick={() => setOpen(false)}>{l}</a>)}
-      <Link className="plnk" to="/docs">Guide</Link>
-      <Link className="plnk" to="/developers/docs">Developers</Link>
-      <Link className="plnk" to="/public/log">Public record</Link>
-    </>
-  );
+  const at = (p: string) => pathname === p || pathname.startsWith(`${p}/`);
   const acts = (sm: boolean) => (me
     ? <Btn sm={sm} kind="pri" to="/home">Open your account</Btn>
     : <><Btn sm={sm} to="/signin">Sign in</Btn><Btn sm={sm} kind="pri" to="/signup">Create account</Btn></>);
+  const sheetLink = (i: MenuLink) => (
+    <Link key={i.to} to={i.to} aria-current={pathname === i.to ? 'page' : undefined} onClick={() => setOpen(false)}>
+      <Icon name={i.icon} size={18} /><b>{i.label}</b><small>{i.about}</small>
+    </Link>
+  );
   return (
     <header className="ptop" ref={ref}>
       <Link className="brand" to="/" aria-label="Warrant Desk, start page"><BrandMark /><b>Warrant Desk</b></Link>
-      <nav className="pwide" aria-label="Site">{links}{acts(true)}</nav>
+      <nav className="pwide" aria-label="Site">
+        <div className="plinks">
+          <Link className="plnk" to="/docs" aria-current={at('/docs') ? 'page' : undefined}>Guide</Link>
+          <HeadMenu label="Developers" here={at('/developers')} items={DEV_MENU} />
+          <HeadMenu label="Public record" here={at('/public')} items={PUB_MENU} wide />
+        </div>
+        <div className="pacts">{acts(true)}</div>
+      </nav>
       <button type="button" className="icb pham" aria-label={open ? 'Close menu' : 'Menu'} aria-expanded={open} onClick={() => setOpen(!open)}><Icon name={open ? 'x' : 'menu'} size={24} /></button>
-      {open && <nav className="psheet dd" aria-label="Site">{links}<div className="acts">{acts(false)}</div></nav>}
+      {open && (
+        <nav className="psheet dd" aria-label="Site">
+          {landing && (
+            <section>
+              <h2>On this page</h2>
+              <div className="jumps">{JUMPS.map(([k, l]) => <a key={k} href={`#${k}`} onClick={() => setOpen(false)}>{l}</a>)}</div>
+            </section>
+          )}
+          <section>
+            <h2>Learn</h2>
+            {sheetLink({ to: '/docs', label: 'Guide', about: 'How accounts, warrants and custodians work', icon: 'help' })}
+            {DEV_MENU.filter((i) => i.to !== '/developers/docs#quickstart').map(sheetLink)}
+          </section>
+          <section>
+            <h2>Public record</h2>
+            <div className="two-up">{PUB_MENU.map(sheetLink)}</div>
+          </section>
+          <div className="acts">{acts(false)}</div>
+        </nav>
+      )}
     </header>
   );
 }

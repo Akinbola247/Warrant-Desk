@@ -53,6 +53,10 @@ export interface NavItem {
   icon: IconName;
   end?: boolean;
   badge?: number;
+  /** One line about the page, shown in menus. */
+  about?: string;
+  /** Starts a new group in the sidebar. */
+  sep?: boolean;
 }
 
 /** The pages of a workspace. The first four are also the bottom bar on a phone. */
@@ -63,7 +67,7 @@ export function navFor(ws: Workspace, badges: Record<string, number> = {}): NavI
       { to: '/access', label: 'Record requests', icon: 'inbox', badge: badges.notices },
       { to: '/verify', label: 'Identity', icon: 'id' },
       { to: '/security', label: 'Passkeys', icon: 'finger' },
-      { to: '/developers', label: 'Developers', icon: 'code' },
+      { to: '/developers', label: 'Developers', icon: 'code', sep: true },
       { to: '/organizations/new', label: 'Add an organization', icon: 'plus' },
     ];
   }
@@ -77,7 +81,7 @@ export function navFor(ws: Workspace, badges: Record<string, number> = {}): NavI
         { to: `/operator/${id}/organizations`, label: 'Organizations', icon: 'org', badge: badges.kyb },
         { to: `/operator/${id}/council`, label: 'Council and rules', icon: 'scale', badge: badges.executable },
         { to: `/operator/${id}/enforcement`, label: 'Restrictions', icon: 'ban' },
-        { to: `/operator/${id}/developers`, label: 'Developer apps', icon: 'code' },
+        { to: `/operator/${id}/developers`, label: 'Developer apps', icon: 'code', sep: true },
         { to: `/operator/${id}/audit`, label: 'Staff activity', icon: 'log' },
         { to: base, label: 'Our organization', icon: 'people', end: true },
       ];
@@ -100,12 +104,12 @@ export function navFor(ws: Workspace, badges: Record<string, number> = {}): NavI
 }
 
 export const PUBLIC_NAV: NavItem[] = [
-  { to: '/public/log', label: 'Warrants and events', icon: 'log' },
-  { to: '/public/council', label: 'Custodians', icon: 'people' },
-  { to: '/public/authorities', label: 'Authorities', icon: 'org' },
-  { to: '/public/refusals', label: 'Refusals', icon: 'ban' },
-  { to: '/public/deny-list', label: 'Blocked accounts', icon: 'lock' },
-  { to: '/public/rules', label: 'Rules by country', icon: 'globe' },
+  { to: '/public/log', label: 'Warrants and events', icon: 'log', about: 'Every request to see records, and what was decided' },
+  { to: '/public/council', label: 'Custodians', icon: 'people', about: 'Who holds the key, and how any two approve' },
+  { to: '/public/authorities', label: 'Authorities', icon: 'org', about: 'Who is allowed to ask, and about which accounts' },
+  { to: '/public/refusals', label: 'Refusals', icon: 'ban', about: 'Requests the network blocked for breaking the rules' },
+  { to: '/public/deny-list', label: 'Blocked accounts', icon: 'lock', about: 'Accounts that cannot send, receive or withdraw' },
+  { to: '/public/rules', label: 'Rules by country', icon: 'globe', about: 'What authorities may ask for, by country' },
 ];
 
 /** What is waiting in one organization, for the workspace switcher. */

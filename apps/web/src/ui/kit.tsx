@@ -322,12 +322,24 @@ export function Table({ cols, rows, foot }: { cols: string[]; rows: { key: strin
   );
 }
 
-export function Tabs<K extends string>({ tabs, value, onChange }: { tabs: [K, ReactNode, number?][]; value: K; onChange: (k: K) => void }) {
-  return (
-    <div className="tabs" role="tablist">
+/** Tabs. With `fold`, a phone shows one button naming the open tab, and the tabs in a menu under it. */
+export function Tabs<K extends string>({ tabs, value, onChange, fold }: { tabs: [K, ReactNode, number?][]; value: K; onChange: (k: K) => void; fold?: string }) {
+  const pop = usePopover();
+  const list = (
+    <div className={`tabs${pop.open ? ' open' : ''}`} role="tablist">
       {tabs.map(([k, label, n]) => (
-        <button key={k} type="button" role="tab" aria-selected={value === k} data-tour={`tab-${k}`} onClick={() => onChange(k)}>{label}{n ? <i>{n}</i> : null}</button>
+        <button key={k} type="button" role="tab" aria-selected={value === k} data-tour={`tab-${k}`} onClick={() => { onChange(k); pop.setOpen(false); }}>{label}{n ? <i>{n}</i> : null}</button>
       ))}
+    </div>
+  );
+  if (!fold) return list;
+  const cur = tabs.find(([k]) => k === value);
+  return (
+    <div className="tabf" ref={pop.ref}>
+      <button type="button" className="pubm" aria-expanded={pop.open} onClick={() => pop.setOpen(!pop.open)}>
+        <Icon name={pop.open ? 'x' : 'menu'} size={20} /><span><small>{fold}</small><b>{cur?.[1]}</b></span>
+      </button>
+      {list}
     </div>
   );
 }
