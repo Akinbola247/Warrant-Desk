@@ -18,6 +18,7 @@ cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 DIR="$ROOT/.council"
 STELLAR=${STELLAR:-$(command -v stellar || echo stellar)}
+. "$ROOT/scripts/stellar-retry.sh"
 PORT_BASE=8090
 mkdir -p "$DIR" && chmod 700 "$DIR"
 
@@ -27,7 +28,7 @@ url() { echo "http://localhost:$((PORT_BASE + $1))"; }
 keys() {
   for s in 1 2 3; do
     if ! "$STELLAR" keys address "wd-node-$s" >/dev/null 2>&1; then
-      "$STELLAR" keys generate "wd-node-$s" --network testnet --fund >/dev/null
+      stellar_retry keys generate "wd-node-$s" --network testnet --fund --overwrite >/dev/null
     fi
     [ -f "$DIR/node-$s.state-key" ] || { umask 077; openssl rand -hex 32 > "$DIR/node-$s.state-key"; }
     mkdir -p "$DIR/node-$s"

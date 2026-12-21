@@ -26,6 +26,7 @@ ROOT=$(pwd)
 RUN="$ROOT/.local"
 STELLAR=${STELLAR:-$(command -v stellar || true)}
 export STELLAR
+. scripts/stellar-retry.sh
 export DATABASE_URL=${DATABASE_URL:-postgres://wd@127.0.0.1:54329/warrant_desk}
 # Passkeys are bound to this origin. Set WEB_PORT if 5179 is taken.
 WEB_PORT=${WEB_PORT:-5179}
@@ -107,7 +108,7 @@ team_contract() {
   mine=$("$STELLAR" keys address wd-admin 2>/dev/null || true)
   [ -n "$mine" ] && [ "$mine" = "$(node -p "require('./deployments/testnet.json').roles.admin")" ] || return 0
   echo "Adding the team policy contract to your deployment"
-  team=$("$STELLAR" contract deploy --network testnet --source wd-admin --alias wd-team \
+  team=$(stellar_retry contract deploy --network testnet --source wd-admin --alias wd-team \
     --wasm contracts/wasm/wd_team.wasm 2>"$RUN/team.log" | tail -1) || { cat "$RUN/team.log"; die "Deploying the team policy failed."; }
   [[ "$team" =~ ^C[A-Z2-7]{55}$ ]] || { cat "$RUN/team.log"; die "Deploying the team policy failed."; }
   python3 - "$team" <<'PY'

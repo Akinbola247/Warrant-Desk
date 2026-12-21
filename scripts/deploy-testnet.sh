@@ -16,6 +16,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 STELLAR=${STELLAR:-$(command -v stellar || echo stellar)}
+. scripts/stellar-retry.sh
 NET=testnet
 DEPLOYMENT=${DEPLOYMENT:-testnet}
 case "$DEPLOYMENT" in
@@ -34,7 +35,7 @@ AUDITOR_ID=1
 DAY=86400
 
 addr() { "$STELLAR" keys address "$1"; }
-key() { "$STELLAR" keys address "$1" >/dev/null 2>&1 || "$STELLAR" keys generate "$1" --network $NET --fund >/dev/null; }
+key() { "$STELLAR" keys address "$1" >/dev/null 2>&1 || stellar_retry keys generate "$1" --network $NET --fund --overwrite >/dev/null; }
 for r in admin kyc desk operator; do key "$P-$r"; done
 ADMIN=$(addr $P-admin); KYC=$(addr $P-kyc); DESK=$(addr $P-desk); OPERATOR=$(addr $P-operator)
 
@@ -56,7 +57,7 @@ deploy() { # alias wasm -- args...
   if [ -z "${FRESH:-}" ] && "$STELLAR" contract alias show "$alias" --network $NET >/dev/null 2>&1; then
     "$STELLAR" contract alias show "$alias" --network $NET; return
   fi
-  "$STELLAR" contract deploy --network $NET --source $P-admin --alias "$alias" --wasm "$WASM/$wasm.wasm" "$@" | tail -1
+  stellar_retry contract deploy --network $NET --source $P-admin --alias "$alias" --wasm "$WASM/$wasm.wasm" "$@" | tail -1
 }
 
 if [ -z "${PREBUILT_ONLY:-}" ] && PATH="$HOME/.cargo/bin:$PATH" command -v cargo >/dev/null 2>&1 \
@@ -101,7 +102,7 @@ TOKEN=$(deploy wd-token wd_token -- \
 
 echo "Deploying passkey accounts"
 WEBAUTHN=$(deploy wd-webauthn wd_webauthn)
-ACCOUNT_WASM=$("$STELLAR" contract upload --network $NET --source $P-admin --wasm "$WASM/wd_account.wasm" | tail -1)
+ACCOUNT_WASM=$(stellar_retry contract upload --network $NET --source $P-admin --wasm "$WASM/wd_account.wasm" | tail -1)
 FACTORY=$(deploy wd-account-factory wd_account_factory -- --account_wasm "$ACCOUNT_WASM" --verifier "$WEBAUTHN")
 echo "Deploying team policy"
 TEAM=$(deploy wd-team wd_team)
