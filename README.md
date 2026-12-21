@@ -196,8 +196,6 @@ npm install https://warrant-desk.fly.dev/api/sdk/warrant-desk-client.tgz \
 
 ## Run it yourself
 
-There is no demo video: you can use the real thing, in either of two ways.
-
 | | Option A: the live site | Option B: everything on your machine |
 |---|---|---|
 | Set-up | None | One script, about 10 minutes the first time |
@@ -254,7 +252,7 @@ Free ports: 5179 (web), 8080 (API), 8091 to 8093 (nodes), 54329 (Postgres), 1025
 #### 1. Set up, once
 
 ```sh
-git clone <this repository> warrant-desk && cd warrant-desk
+git clone https://github.com/Akinbola247/Warrant-Desk.git warrant-desk && cd warrant-desk
 scripts/local.sh setup
 ```
 
