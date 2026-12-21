@@ -38,7 +38,7 @@ export default function AppDetail() {
               back={['Developers', '/developers']}
               title={d.app.name}
               sub={<>App ID <code>{d.app.id}</code> · {ROLE_LABEL[d.role]}</>}
-              actions={<Btn icon="doc" to="/developers/docs">Documentation</Btn>}
+              actions={<Btn icon="doc" href="/developers/docs" label="Documentation, opens in a new tab">Documentation</Btn>}
             />
             {d.app.status === 'suspended' && (
               <Note tone="bad" title="Warrant Desk has suspended this app">
@@ -109,7 +109,7 @@ const accounts = await wd.accounts.list();
 
 // In your webhook handler, with the raw request body:
 const event = verifyWebhook(rawBody, req.headers['wd-signature'], process.env.WD_WEBHOOK_SECRET!);`}</Code>
-        <p className="fine">The full example, with a page and a webhook server, is in the repository under examples/quickstart. <Lnk to="/developers/docs">Read the documentation</Lnk>.</p>
+        <p className="fine">The full example, with a page and a webhook server, is in the repository under examples/quickstart. <Lnk href="/developers/docs">Read the documentation</Lnk>.</p>
       </Sec>
     </>
   );

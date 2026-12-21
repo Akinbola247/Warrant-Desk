@@ -16,7 +16,7 @@ export default function Apps() {
       <Head
         title="Developers"
         sub="Add private USDC payments to your own product. Your users get passkey accounts; Warrant Desk pays the network fees and handles lawful access."
-        actions={<><Btn icon="doc" to="/developers/docs">Documentation</Btn><Btn kind="pri" icon="plus" onClick={() => setMaking(true)}>New app</Btn></>}
+        actions={<><Btn icon="doc" href="/developers/docs" label="Documentation, opens in a new tab">Documentation</Btn><Btn kind="pri" icon="plus" onClick={() => setMaking(true)}>New app</Btn></>}
       />
       <Await q={apps} what="Your apps could not be loaded">
         {({ apps: list }) => (list.length ? (
