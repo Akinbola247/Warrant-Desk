@@ -322,6 +322,28 @@ importers:
         specifier: ^8.4.2
         version: 8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.15)
 
+  examples/quickstart:
+    dependencies:
+      '@warrant-desk/client':
+        specifier: workspace:*
+        version: link:../../packages/client
+      '@warrant-desk/server':
+        specifier: workspace:*
+        version: link:../../packages/server
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vite:
+        specifier: ^8.4.2
+        version: 8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.15)
+
   packages/chain:
     dependencies:
       '@noble/curves':
@@ -347,6 +369,40 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12))
 
+  packages/client:
+    dependencies:
+      '@aztec/bb.js':
+        specifier: 0.87.0
+        version: 0.87.0
+      '@noir-lang/noir_js':
+        specifier: 1.0.0-beta.11
+        version: 1.0.0-beta.11
+      '@stellar/stellar-sdk':
+        specifier: ^17.5.0
+        version: 17.5.0(debug@4.4.3)
+      '@warrant-desk/chain':
+        specifier: workspace:*
+        version: link:../chain
+      '@warrant-desk/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+      buffer:
+        specifier: 6.0.3
+        version: 6.0.3
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vite:
+        specifier: ^8.4.2
+        version: 8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.15)
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12))
+
   packages/sdk:
     dependencies:
       '@aztec/bb.js':
@@ -367,6 +423,18 @@ importers:
       '@stellar/stellar-base':
         specifier: ^15.0.0
         version: 15.0.0
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12))
+
+  packages/server:
     devDependencies:
       '@types/node':
         specifier: ^26.6.12

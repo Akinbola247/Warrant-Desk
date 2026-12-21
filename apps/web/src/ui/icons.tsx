@@ -47,6 +47,7 @@ const PATHS = {
   mail: 'M3 6h18v12H3zM3 7l9 6 9-6',
   external: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
   calendar: 'M4 6h16v14H4zM8 3v5M16 3v5M4 11h16',
+  code: 'M8 7l-5 5 5 5M16 7l5 5-5 5M13.500 4l-3 16',
   refresh: 'M20 12a8 8 0 1 1-2.500-5.800M20 3v4h-4',
 };
 

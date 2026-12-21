@@ -4,6 +4,7 @@
  * optional: when absent, their endpoints answer 503 "not configured" rather
  * than pretending to work.
  */
+import { fileURLToPath } from 'node:url';
 import { Keypair } from '@stellar/stellar-sdk';
 import { type Deployment, deployment } from '@warrant-desk/chain';
 import { z } from 'zod';
@@ -42,6 +43,8 @@ const env = z.object({
   RELAYER_SECRETS: z.string().optional(),
   /** Built web app (apps/web/dist). When set, the API serves it on the same origin and itself under /api. */
   WEB_DIST: z.string().optional(),
+  /** The packed SDKs (scripts/pack-sdks.mjs), served at /sdk. Defaults to the repository's dist/sdk. */
+  SDK_DIST: z.string().optional(),
   /** Room for all encrypted documents together, in MB. Keep it well under the database volume. */
   DOCUMENTS_MAX_MB: z.coerce.number().positive().default(400),
 });
@@ -56,6 +59,8 @@ export interface Config {
   indexer: { enabled: boolean; intervalMs: number };
   /** Directory of the built web app, served at / with the API under /api. */
   webDist?: string;
+  /** Directory of the packed SDK tarballs, served at /sdk. */
+  sdkDist?: string;
   documentsMaxBytes: number;
   chain: Deployment;
   self?: { apiKey: string; flowId: string; webhookSecret?: string; baseUrl: string };
@@ -97,6 +102,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     sessionTtlDays: e.SESSION_TTL_DAYS,
     indexer: { enabled: e.INDEXER_ENABLED === 'true', intervalMs: e.INDEXER_INTERVAL_MS },
     webDist: e.WEB_DIST,
+    sdkDist: e.SDK_DIST ?? fileURLToPath(new URL('../../../dist/sdk', import.meta.url)),
     documentsMaxBytes: e.DOCUMENTS_MAX_MB * 1024 * 1024,
     chain,
     self,

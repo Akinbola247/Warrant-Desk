@@ -1,0 +1,30 @@
+{
+  "name": "@warrant-desk/client",
+  "version": "0.1.0",
+  "description": "Private USDC payments with lawful access, in your own web app: passkey accounts, confidential balances and payments on Stellar, fees paid by Warrant Desk.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build": "vite build && tsc -p tsconfig.build.json",
+    "pack:dist": "node scripts/pack.mjs"
+  },
+  "dependencies": {
+    "@aztec/bb.js": "0.87.0",
+    "@noir-lang/noir_js": "1.0.0-beta.11",
+    "@stellar/stellar-sdk": "^17.5.0",
+    "@warrant-desk/chain": "workspace:*",
+    "@warrant-desk/sdk": "workspace:*",
+    "buffer": "6.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

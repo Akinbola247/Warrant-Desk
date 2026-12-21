@@ -26,6 +26,9 @@ import { RelayError, Relayer, warrantDeskPolicy } from './relayer.js';
 import { APPROVAL_LEDGERS, ApprovalError, type ApprovalRow, Approvals } from './approvals.js';
 import { ApplicationError, Applications } from './applications.js';
 import { rewriteForWeb, serveWeb } from './web.js';
+import { DevAccounts, DevApps, DevError } from './developers.js';
+import { DevEvents } from './devEvents.js';
+import { developerRoutes } from './devRoutes.js';
 
 export class HttpError extends Error {
   constructor(
@@ -49,6 +52,7 @@ export interface Services {
   intake?: DepositIntake;
   notifier?: Notifier;
   faucet?: Faucet;
+  devEvents?: DevEvents;
 }
 
 export async function buildServer(s: Services) {
@@ -78,6 +82,9 @@ export async function buildServer(s: Services) {
     else await endAccess(row.created_by, row.org_id, after.userId);
   };
   const approvals = new Approvals(db, cfg, relayer, app.log, afterApproval);
+  const devApps = new DevApps(db, cfg);
+  const devEvents = s.devEvents ?? new DevEvents(db, cfg, app.log);
+  const devAccounts = new DevAccounts(db, cfg, relayer, devEvents.emit, app.log);
 
   await app.register(cookie);
   await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
@@ -103,7 +110,7 @@ export async function buildServer(s: Services) {
       if (err.cause) req.log.warn(err.cause);
       return reply.status(err.status).send({ error: err.message, code: err.code });
     }
-    if (err instanceof FaucetError || err instanceof ApprovalError || err instanceof ApplicationError) return reply.status(err.status).send({ error: err.message });
+    if (err instanceof FaucetError || err instanceof ApprovalError || err instanceof ApplicationError || err instanceof DevError) return reply.status(err.status).send({ error: err.message });
     if (err instanceof HttpError || err instanceof AuthError) {
       return reply.status(err instanceof HttpError ? err.status : err.status).send({ error: err.message });
     }
@@ -947,6 +954,13 @@ export async function buildServer(s: Services) {
         }),
       ),
     };
+  });
+
+  // ------------------------------------------------------------ developer platform
+
+  developerRoutes(app, {
+    db, cfg, relayer, faucet, apps: devApps, accounts: devAccounts, events: devEvents,
+    requireUser, requireOperator, audit,
   });
 
   // ------------------------------------------------------------ notices

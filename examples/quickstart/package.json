@@ -1,0 +1,22 @@
+{
+  "name": "warrant-desk-quickstart",
+  "private": true,
+  "type": "module",
+  "description": "A complete integration of Warrant Desk's SDKs: a web page with private USDC payments, and a server that receives signed webhooks.",
+  "scripts": {
+    "dev": "vite",
+    "server": "tsx server.ts",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@warrant-desk/client": "workspace:*",
+    "@warrant-desk/server": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Quickstart · Warrant Desk SDK</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header>
+      <strong>Your product</strong>
+      <span class="muted">· private USDC by Warrant Desk</span>
+      <span id="app-name" class="pill"></span>
+    </header>
+    <main>
+      <p id="banner" class="note" hidden></p>
+
+      <section id="signed-out" hidden>
+        <h1>Private dollar payments</h1>
+        <p class="muted">Your money is held by an account only your passkey controls. Amounts you send and receive are private.</p>
+        <label>Name your passkey <input id="name" placeholder="you@example.com" autocomplete="username webauthn" /></label>
+        <div class="row">
+          <button id="create" class="primary">Create an account</button>
+          <button id="signin">Sign in with a passkey</button>
+        </div>
+      </section>
+
+      <section id="signed-in" hidden>
+        <div class="card">
+          <div class="label">Your account</div>
+          <code id="address"></code>
+          <div class="row small">
+            <button id="copy">Copy address</button>
+            <button id="signout">Sign out</button>
+          </div>
+          <dl id="status"></dl>
+        </div>
+
+        <div class="card">
+          <div class="label">Balance</div>
+          <div class="big" id="available">–</div>
+          <div class="muted" id="balance-detail"></div>
+          <div class="row">
+            <button id="unlock">Show balance</button>
+            <button id="enable">Turn on private payments</button>
+            <button id="faucet">Get 10 test USDC</button>
+            <button id="move-in">Make public USDC private</button>
+            <button id="accept">Accept incoming</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="label">Pay privately</div>
+          <label>To (an account address, C…) <input id="pay-to" spellcheck="false" /></label>
+          <label>Amount (USDC) <input id="pay-amount" inputmode="decimal" placeholder="1.50" /></label>
+          <button id="pay" class="primary">Pay</button>
+        </div>
+
+        <div class="card">
+          <div class="label">Withdraw to a public Stellar address</div>
+          <label>To (G… or C…) <input id="wd-to" spellcheck="false" /></label>
+          <label>Amount (USDC) <input id="wd-amount" inputmode="decimal" /></label>
+          <button id="withdraw">Withdraw</button>
+        </div>
+
+        <div class="card">
+          <div class="label">Notices</div>
+          <p class="muted small">Warrant Desk tells account holders when an authority asks to see their records, and when an account is blocked. Your product must show these.</p>
+          <ul id="notices"></ul>
+        </div>
+
+        <div class="card">
+          <div class="label">Activity</div>
+          <ul id="activity"></ul>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="label">Your server: webhooks received</div>
+        <p class="muted small">Signed events delivered to this example's server (server.ts), verified with the endpoint's signing secret.</p>
+        <ul id="webhooks"></ul>
+      </section>
+    </main>
+    <div id="progress" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

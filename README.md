@@ -81,6 +81,24 @@ Warrant Desk is that operator. The auditor key is split 2-of-3 between custodian
 
 **What is not proven.** No real users: the live site's accounts are the team's own test accounts. The confidential token is a testnet release, and its proofs are not yet zero-knowledge (see [What the proofs do not guarantee yet](#proof-on-stellar)). No lawyer has reviewed the warrant rules. All three custodians on the live site are run by the team. Warrant Desk is an operator, not an issuer: Circle issues the USDC. Its deny list refuses transfers inside the confidential token; it does not freeze USDC itself.
 
+## For developers: Warrant Desk in your product
+
+Other products can offer the same private USDC accounts without running any of this. A developer creates an app under **Developers** in the web app, gets a publishable key for their web pages and a secret key for their server, and adds two packages:
+
+- **`@warrant-desk/client`** runs in their pages. Their users create accounts with passkeys made on the product's own domain, turn on private payments, move USDC in, pay each other privately and withdraw. The keys never leave the browser, and Warrant Desk pays the network fees. The SDK has no screens: the product keeps its own design.
+- **`@warrant-desk/server`** runs on their server, with no dependencies. It lists the app's accounts, links them to the product's own user ids, reads events, and checks the signature on each webhook.
+
+Accounts made through an app are ordinary Warrant Desk accounts: the same token, monthly limits, deny list and warrants. Apps get webhooks for what happens to their accounts (an account ready, a payment received, a warrant filed or approved, a block), signed with HMAC-SHA256 and retried for up to a day and a half. Payment events never carry the amount. The app's team manages keys (shown once, rolled or revoked), allowed web addresses, webhook endpoints and deliveries, the team and usage in the console. Warrant Desk staff can suspend an app, which refuses its keys at once.
+
+| | |
+|---|---|
+| Console | `/developers` in the web app |
+| Documentation | `/developers/docs` |
+| Packages | Built by `node scripts/pack-sdks.mjs` and served at `/api/sdk/warrant-desk-client.tgz` and `/api/sdk/warrant-desk-server.tgz` |
+| Example | [`examples/quickstart`](examples/quickstart): a page and a webhook server |
+
+**Not built yet.** Live mode (the service runs on testnet only), identity verification for accounts made through apps (so they keep the 500 USDC monthly limit), bank transfers through the SDK, native mobile SDKs, and packages on npm.
+
 ---
 
 ## Contents
@@ -88,21 +106,22 @@ Warrant Desk is that operator. The auditor key is split 2-of-3 between custodian
 1. [Proof on Stellar](#proof-on-stellar)
 2. [What it offers](#what-it-offers)
 3. [Who it is for and who pays](#who-it-is-for-and-who-pays)
-4. [Run it yourself](#run-it-yourself)
-5. [Parties](#parties)
-6. [System overview](#system-overview)
-7. [On-chain contracts](#on-chain-contracts)
-8. [Off-chain services](#off-chain-services)
-9. [Key flows](#key-flows)
-10. [Cryptography](#cryptography)
-11. [Trust model](#trust-model)
-12. [Known limitations](#known-limitations)
-13. [Repository layout](#repository-layout)
-14. [Development](#development)
-15. [Testnet deployment](#testnet-deployment)
-16. [Live deployment](#live-deployment)
-17. [Status](#status)
-18. [License](#license)
+4. [For developers](#for-developers-warrant-desk-in-your-product)
+5. [Run it yourself](#run-it-yourself)
+6. [Parties](#parties)
+7. [System overview](#system-overview)
+8. [On-chain contracts](#on-chain-contracts)
+9. [Off-chain services](#off-chain-services)
+10. [Key flows](#key-flows)
+11. [Cryptography](#cryptography)
+12. [Trust model](#trust-model)
+13. [Known limitations](#known-limitations)
+14. [Repository layout](#repository-layout)
+15. [Development](#development)
+16. [Testnet deployment](#testnet-deployment)
+17. [Live deployment](#live-deployment)
+18. [Status](#status)
+19. [License](#license)
 
 ---
 
@@ -534,6 +553,8 @@ React, Vite and TanStack Query, against the API only. There is no local or sampl
   - wallet state replay;
   - threshold operations: DKG, resharing, partials with DLEQ proofs, combining partials, and opening events;
   - sealed boxes (X25519 + HKDF + AES-GCM).
+- **`packages/client`** (`@warrant-desk/client`) is the browser SDK for other products: passkey accounts on their domain, private payments and notices, through the API's `/v1/client` routes with a publishable key.
+- **`packages/server`** (`@warrant-desk/server`) is the server SDK for other products: accounts, events and webhook signatures, with a secret key.
 - **`packages/chain`** (`@warrant-desk/chain`) is the Stellar layer:
   - spec-built contract clients that throw `ChainError` with the contract's code;
   - event scanning and decoding;
@@ -661,12 +682,16 @@ contracts/            Soroban contracts (Cargo workspace)
 circuits/oz/          OpenZeppelin Noir circuits and verification keys (vendored, MIT)
 packages/sdk/         cryptography, prover, wallet, threshold, boxes
 packages/chain/       contract clients, events, passkey-account helpers
+packages/client/      browser SDK for other products (@warrant-desk/client)
+packages/server/      server SDK for other products (@warrant-desk/server)
+examples/quickstart/  a product using both SDKs: a page and a webhook server
 apps/api/             operator API (auth, KYC, accounts, relayer, archive, notices)
 apps/node/            custodian node
 apps/web/             web app
 contracts/wasm/       the built contracts, deployed by scripts/deploy-testnet.sh
 scripts/              local.sh (run everything), deploy-testnet.sh, council-local.sh,
-                      carry-over.sh, dev-api.sh, preflight.mjs, production.sh, build-circuits.sh
+                      carry-over.sh, dev-api.sh, preflight.mjs, production.sh, build-circuits.sh,
+                      pack-sdks.mjs (the SDK packages the API serves)
 deployments/          testnet.json and production.json: addresses, roles, start ledger, nodes
 compose.yaml          Postgres and the mail catcher, for scripts/local.sh
 tools/bin/            pinned nargo and bb (git-ignored, project-local)

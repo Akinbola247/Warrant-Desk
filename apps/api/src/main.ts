@@ -10,6 +10,8 @@ import { Notifier } from './notifier.js';
 import { Relayer, warrantDeskPolicy } from './relayer.js';
 import { buildServer } from './server.js';
 import { Upkeep } from './upkeep.js';
+import { DevAccounts } from './developers.js';
+import { DevEvents } from './devEvents.js';
 
 const cfg = loadConfig();
 const db = connect(cfg.databaseUrl);
@@ -19,11 +21,19 @@ const kyc = new Kyc(db, cfg);
 const relayer = new Relayer(db, cfg.chain, cfg.keys.relayers, warrantDeskPolicy(db, cfg.chain));
 const intake = new DepositIntake(db, cfg);
 const notifier = new Notifier(db, mailer, cfg.chain.contracts.registry, cfg.chain.contracts.token, cfg.origin, cfg.chain.contracts.policy);
-const app = await buildServer({ db, cfg, mailer, kyc, relayer, intake, notifier });
+let log: { info(o: object, msg: string): void; error(o: object, msg: string): void } | undefined;
+const devEvents = new DevEvents(db, cfg, { info: (o, m) => log?.info(o, m), error: (o, m) => log?.error(o, m) });
+const app = await buildServer({ db, cfg, mailer, kyc, relayer, intake, notifier, devEvents });
+log = app.log;
 intake.setLogger(app.log);
+const devAccounts = new DevAccounts(db, cfg, relayer, devEvents.emit, app.log);
 const accounts = new Accounts(db, cfg, relayer, kyc, app.log, intake);
 if (relayer.configured) {
-  const deploy = () => accounts.deployPending().catch((err) => app.log.error({ err }, 'account deployment pass failed'));
+  const deploy = () =>
+    Promise.all([
+      accounts.deployPending().catch((err) => app.log.error({ err }, 'account deployment pass failed')),
+      devAccounts.deployPending().catch((err) => app.log.error({ err }, 'app account deployment pass failed')),
+    ]);
   void deploy();
   setInterval(deploy, 15_000);
   // Contract instances and code expire unless someone pays their rent.
@@ -55,9 +65,12 @@ if (cfg.indexer.enabled) {
   setInterval(() => notifier.retryEmails().catch((err) => app.log.error({ err }, 'email retry failed')), 60_000);
 }
 intake.start(20_000);
+// Apps' events from the archive, and their webhook deliveries.
+devEvents.run(3_000);
 
 const shutdown = async () => {
   archive.stop();
+  devEvents.stop();
   await app.close();
   await db.end();
   process.exit(0);

@@ -1,0 +1,26 @@
+:root { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; color: #15171a; background: #f6f6f3; }
+body { margin: 0; }
+header { display: flex; gap: .5rem; align-items: center; padding: 1rem 1.5rem; background: #fff; border-bottom: 1px solid #e4e4df; }
+main { max-width: 42rem; margin: 0 auto; padding: 1.5rem; display: grid; gap: 1rem; }
+h1 { margin: 0 0 .5rem; font-size: 1.6rem; }
+.muted { color: #6a6d72; }
+.small { font-size: .85rem; }
+.pill { margin-left: auto; font-size: .8rem; padding: .2rem .6rem; border-radius: 99px; background: #eef1ec; }
+.card { background: #fff; border: 1px solid #e4e4df; border-radius: 12px; padding: 1rem 1.25rem; display: grid; gap: .6rem; }
+.label { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: #6a6d72; }
+.big { font-size: 2rem; font-variant-numeric: tabular-nums; }
+.row { display: flex; flex-wrap: wrap; gap: .5rem; }
+label { display: grid; gap: .25rem; font-size: .9rem; }
+input { font: inherit; padding: .55rem .7rem; border: 1px solid #cfd0cb; border-radius: 8px; }
+button { font: inherit; padding: .55rem .9rem; border-radius: 8px; border: 1px solid #cfd0cb; background: #fff; cursor: pointer; }
+button.primary { background: #1d3b2f; color: #fff; border-color: #1d3b2f; }
+button:disabled { opacity: .5; cursor: default; }
+code { word-break: break-all; font-size: .85rem; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: 0; font-size: .9rem; }
+dt { color: #6a6d72; }
+dd { margin: 0; }
+ul { margin: 0; padding: 0; list-style: none; display: grid; gap: .4rem; font-size: .9rem; }
+li { display: flex; justify-content: space-between; gap: 1rem; border-bottom: 1px solid #f0f0ec; padding-bottom: .4rem; }
+.note { background: #fff7e0; border: 1px solid #f0dca0; padding: .75rem 1rem; border-radius: 8px; margin: 0; }
+.note.error { background: #fdecec; border-color: #f2b8b8; }
+#progress { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); background: #15171a; color: #fff; padding: .6rem 1rem; border-radius: 99px; font-size: .9rem; }

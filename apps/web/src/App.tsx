@@ -31,6 +31,10 @@ const Enforcement = lazy(() => import('./pages/operator/Enforcement'));
 const Audit = lazy(() => import('./pages/operator/Audit'));
 const ApplicationReview = lazy(() => import('./pages/operator/Applications'));
 const Docs = lazy(() => import('./pages/Docs'));
+const DevApps = lazy(() => import('./pages/developers/Apps'));
+const DevAppDetail = lazy(() => import('./pages/developers/AppDetail'));
+const DevDocs = lazy(() => import('./pages/developers/DevDocs'));
+const DeveloperApps = lazy(() => import('./pages/operator/DeveloperApps'));
 const Log = lazy(() => import('./pages/public/Log'));
 const WarrantPage = lazy(() => import('./pages/public/WarrantPage'));
 const CouncilPage = lazy(() => import('./pages/public/CouncilPage'));
@@ -76,6 +80,9 @@ export default function App() {
           <Route path="/operator/:orgId/enforcement" element={<Enforcement />} />
           <Route path="/operator/:orgId/audit" element={<Audit />} />
           <Route path="/operator/:orgId/applications/:id" element={<ApplicationReview />} />
+          <Route path="/operator/:orgId/developers" element={<DeveloperApps />} />
+          <Route path="/developers" element={<DevApps />} />
+          <Route path="/developers/apps/:id" element={<DevAppDetail />} />
         </Route>
 
         <Route element={<PublicShell />}>
@@ -89,6 +96,7 @@ export default function App() {
         </Route>
 
         <Route path="/docs" element={<Docs />} />
+        <Route path="/developers/docs" element={<DevDocs />} />
         <Route path="/public" element={<Navigate to="/public/log" replace />} />
         <Route path="*" element={<NotFound />} />
       </Routes>

@@ -1,0 +1,20 @@
+{
+  "name": "@warrant-desk/server",
+  "version": "0.1.0",
+  "description": "Warrant Desk server SDK: your app's accounts, events and signed webhooks, with your secret key. No dependencies.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

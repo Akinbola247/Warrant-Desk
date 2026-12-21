@@ -63,6 +63,7 @@ export function navFor(ws: Workspace, badges: Record<string, number> = {}): NavI
       { to: '/access', label: 'Record requests', icon: 'inbox', badge: badges.notices },
       { to: '/verify', label: 'Identity', icon: 'id' },
       { to: '/security', label: 'Passkeys', icon: 'finger' },
+      { to: '/developers', label: 'Developers', icon: 'code' },
       { to: '/organizations/new', label: 'Add an organization', icon: 'plus' },
     ];
   }
@@ -76,6 +77,7 @@ export function navFor(ws: Workspace, badges: Record<string, number> = {}): NavI
         { to: `/operator/${id}/organizations`, label: 'Organizations', icon: 'org', badge: badges.kyb },
         { to: `/operator/${id}/council`, label: 'Council and rules', icon: 'scale', badge: badges.executable },
         { to: `/operator/${id}/enforcement`, label: 'Restrictions', icon: 'ban' },
+        { to: `/operator/${id}/developers`, label: 'Developer apps', icon: 'code' },
         { to: `/operator/${id}/audit`, label: 'Staff activity', icon: 'log' },
         { to: base, label: 'Our organization', icon: 'people', end: true },
       ];

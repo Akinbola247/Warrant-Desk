@@ -1,6 +1,7 @@
 packages:
   - "apps/*"
   - "packages/*"
+  - "examples/*"
 allowBuilds:
   # tsx runs the API and nodes in production and needs esbuild's binary.
   esbuild: true

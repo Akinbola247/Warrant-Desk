@@ -62,7 +62,20 @@ export class Faucet {
     this.testnetOnly();
     const row = await this.ownAccount(userId, account);
     if (row.status !== 'deployed') throw new FaucetError('your account is still being created on Stellar', 409);
-    const id = await this.reserve(userId, account);
+    return this.pay({ userId }, account);
+  }
+
+  /** The same daily test USDC, for an account made through a developer app. */
+  async dripForApp(appId: string, account: string): Promise<{ hash: string; amount: string; nextAt: string }> {
+    this.testnetOnly();
+    const row = (await this.db.query('select status from dev_app_accounts where address = $1 and app_id = $2', [account, appId])).rows[0];
+    if (!row) throw new FaucetError('that account was not made through this app', 403);
+    if (row.status !== 'deployed') throw new FaucetError('this account is still being created on Stellar', 409);
+    return this.pay({ appId }, account);
+  }
+
+  private async pay(owner: { userId?: string; appId?: string }, account: string): Promise<{ hash: string; amount: string; nextAt: string }> {
+    const id = await this.reserve(owner, account);
     try {
       const hash = await this.deliver(account);
       await this.db.query('update faucet_drips set tx_hash = $2 where id = $1', [id, hash]);
@@ -145,7 +158,7 @@ export class Faucet {
     return new Date(recent.created_at.getTime() + DAY_MS).toISOString();
   }
 
-  private async reserve(userId: string, account: string): Promise<string> {
+  private async reserve(owner: { userId?: string; appId?: string }, account: string): Promise<string> {
     return inTx(this.db, async (tx) => {
       await tx.query('select pg_advisory_xact_lock(hashtext($1))', [`faucet:${account}`]);
       const recent = (
@@ -167,8 +180,8 @@ export class Faucet {
       }
       if (pending) await tx.query('delete from faucet_drips where id = $1', [pending.id]);
       const row = await tx.query(
-        `insert into faucet_drips (account, user_id, amount) values ($1, $2, $3) returning id`,
-        [account, userId, FAUCET_AMOUNT.toString()],
+        `insert into faucet_drips (account, user_id, app_id, amount) values ($1, $2, $3, $4) returning id`,
+        [account, owner.userId ?? null, owner.appId ?? null, FAUCET_AMOUNT.toString()],
       );
       return row.rows[0].id as string;
     });

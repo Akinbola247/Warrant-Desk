@@ -142,6 +142,7 @@ function Find({ onClose }: { onClose: () => void }) {
       if (chain.network === 'testnet' && ws.kind === 'business') add('Get test USDC', 'plus', `/org/${ws.org.id}/faucet`);
     }
     out.push({ key: '/docs', title: 'Guide', about: 'How to use Warrant Desk', icon: 'help', to: '/docs' });
+    out.push({ key: '/developers/docs', title: 'Developer documentation', about: 'SDKs, API and webhooks', icon: 'code', to: '/developers/docs' });
     for (const i of PUBLIC_NAV) out.push({ key: i.to, title: i.label, about: 'Public record', icon: 'globe', to: i.to });
     for (const w of warrants.data?.warrants ?? []) out.push({ key: `w${w.id}`, title: `Warrant #${w.id}`, about: [w.requesterName ?? 'Authority', w.reference].filter(Boolean).join(', '), icon: 'doc', to: `/public/warrants/${w.id}` });
     return out;
@@ -286,6 +287,7 @@ export function SiteHeader({ landing }: { landing?: boolean }) {
     <>
       {landing && JUMPS.map(([k, l]) => <a key={k} className="plnk" href={`#${k}`} onClick={() => setOpen(false)}>{l}</a>)}
       <Link className="plnk" to="/docs">Guide</Link>
+      <Link className="plnk" to="/developers/docs">Developers</Link>
       <Link className="plnk" to="/public/log">Public record</Link>
     </>
   );
@@ -307,6 +309,7 @@ export function SiteFooter() {
     <footer className="foot">
       <BrandMark size={20} /><span>Warrant Desk</span>
       <Link className="lnk" to="/docs">Guide</Link>
+      <Link className="lnk" to="/developers/docs">Developers</Link>
       <Link className="lnk" to="/public/rules">Rules by country</Link>
       <Link className="lnk" to="/public/council">The custodians</Link>
       <Link className="lnk" to="/public/log">Public record</Link>

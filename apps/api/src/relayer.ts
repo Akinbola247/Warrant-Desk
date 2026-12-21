@@ -60,9 +60,20 @@ export class RelayError extends Error {
 /** Decides whether a user may have a call relayed. */
 export type RelayPolicy = (call: Call, userId: string | null) => Promise<boolean>;
 
+/**
+ * A call made through a developer app rather than by a signed-in person: the
+ * app's own rule decides, and its own daily quota and usage apply.
+ */
+export interface AppRelay {
+  id: string;
+  allows: (call: Call) => Promise<boolean>;
+}
+
 const SIGN_WINDOW_LEDGERS = 60;
 const MAX_FEE_STROOPS = 50_000_000; // 5 XLM: far above any Warrant Desk call
 const DAILY_QUOTA = 500;
+/** Transactions paid for one developer app in a day. */
+export const APP_DAILY_QUOTA = 2_000;
 /** Most one upkeep transaction may cost: three months' rent for the largest contract's code is about 130 XLM. */
 const MAX_UPKEEP_FEE_STROOPS = 2_500_000_000; // 250 XLM
 
@@ -117,8 +128,17 @@ export class Relayer {
     }
   }
 
-  private async check(call: Call, userId: string | null) {
+  private async check(call: Call, userId: string | null, app?: AppRelay) {
     if (!this.configured) throw new NotConfigured('the relayer');
+    if (app) {
+      if (!(await app.allows(call))) throw new RelayError(403, 'this app may not make that call');
+      const n = await this.db.query(
+        `select count(*)::int as n from relayed_transactions where app_id = $1 and created_at > now() - interval '1 day'`,
+        [app.id],
+      );
+      if (n.rows[0].n >= APP_DAILY_QUOTA) throw new RelayError(429, `this app has used its ${APP_DAILY_QUOTA} paid transactions for today; try again tomorrow`);
+      return;
+    }
     if (!(await this.policy(call, userId))) throw new RelayError(403, 'this account is not allowed to do that here');
     if (userId) {
       const n = await this.db.query(
@@ -143,8 +163,8 @@ export class Relayer {
     return this.configured && this.policy(call, userId);
   }
 
-  async prepare(call: Call, userId: string | null): Promise<Prepared> {
-    await this.check(call, userId);
+  async prepare(call: Call, userId: string | null, app?: AppRelay): Promise<Prepared> {
+    await this.check(call, userId, app);
     const source = await this.account(this.channels[0].publicKey());
     const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: this.net.networkPassphrase })
       .addOperation(this.op(call))
@@ -161,16 +181,16 @@ export class Relayer {
     };
   }
 
-  async submit(call: Call, signed: string[], userId: string | null): Promise<Relayed> {
-    await this.check(call, userId);
+  async submit(call: Call, signed: string[], userId: string | null, app?: AppRelay): Promise<Relayed> {
+    await this.check(call, userId, app);
     const auth = signed.map((a) => xdr.SorobanAuthorizationEntry.fromXDR(a, 'base64'));
     this.assertNoSourceAuth(auth);
     return this.withChannel(async (channel) => {
       const record = (status: string, extra: { hash?: string; fee?: number; error?: string } = {}) =>
         this.db.query(
-          `insert into relayed_transactions (user_id, channel, contract, fn, tx_hash, status, fee_charged, error)
-           values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [userId, channel.publicKey(), call.contract, call.fn, extra.hash ?? null, status, extra.fee ?? null, extra.error ?? null],
+          `insert into relayed_transactions (user_id, channel, contract, fn, tx_hash, status, fee_charged, error, app_id)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [userId, channel.publicKey(), call.contract, call.fn, extra.hash ?? null, status, extra.fee ?? null, extra.error ?? null, app?.id ?? null],
         );
       try {
         for (let attempt = 0; ; attempt++) {
