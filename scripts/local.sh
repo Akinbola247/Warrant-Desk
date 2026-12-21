@@ -311,9 +311,10 @@ Switch between your organizations with the menu at the top left.
     operator, Council and rules -> Apply.
  3. In your personal account, turn on private payments on Home: 10 test USDC.
  4. Add an organization -> Set up a business, create its account and turn on
-    its payments, then send it 1.50 from your personal account.
- 5. As Example Revenue Office, file a warrant on your own personal account,
-    dates ending today. As Alder and as Birch, approve it under Reviews. About
+    its payments, then send it 1.50 from your personal account (its address
+    is under Add money -> Someone who uses Warrant Desk).
+ 5. A minute or more later, as Example Revenue Office, file a warrant on your
+    own personal account, dates ending today. As Alder and as Birch, approve it under Reviews. About
     three minutes later, open the records.
  You need no other email. The README, "The quickest way: one email, every
  role", has the rest: blocking, the bank and the developer example.
