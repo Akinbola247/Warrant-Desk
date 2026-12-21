@@ -264,21 +264,36 @@ This installs the packages, starts Postgres and the mail catcher, and creates yo
 scripts/local.sh start
 ```
 
-Open **http://localhost:5179** (or your `WEB_PORT`). Use `localhost`, not `127.0.0.1`: passkeys are tied to the name. Every email the system sends, including sign-up codes and invitations, appears at **http://localhost:8025**. Any email address works, so you can make one up for each person you play.
+Open **http://localhost:5179** (or your `WEB_PORT`). Use `localhost`, not `127.0.0.1`: passkeys are tied to the name. Every email the system sends, including sign-up codes and invitations, appears at **http://localhost:8025**, so any made-up address works and no real inbox is needed.
 
 `scripts/local.sh status` checks that everything is ready and changes nothing. `scripts/local.sh stop` stops the API, the nodes and the web app. `scripts/local.sh down` also stops the containers.
 
-#### The shortcut: one person plays every role
+#### The quickest way: one email, every role
 
-After `start`, one command sets up everything that does not need a passkey:
+You need only one email address, and it can be made up. After `start`:
 
 ```sh
 scripts/local.sh demo --email you@example.org
 ```
 
-It creates the operator and prints your invitation link, then waits while you open it and create a passkey. Next it creates three custodians, Alder Custody Ltd, Birch Trustees Ltd and Cedar Keys Ltd, gives their accounts to you and seats them on-chain. It also adds Example Revenue Office, a tax authority, owned by you. With all three seats filled, your nodes generate the auditor key and the council becomes active within a minute or two. The command finishes by listing what is left, the steps that need your passkey: accredit the authority (its account, a paper, the proposal, two approvals, Apply), and sign up a holder in a private window. Then carry on from [step 7](#7-a-warrant-end-to-end). Running it again skips whatever is already done.
+It creates the operator and prints your invitation link, then waits while you open it and create a passkey. Next it creates three custodians, Alder Custody Ltd, Birch Trustees Ltd and Cedar Keys Ltd, gives them to you and seats them on-chain, and adds Example Revenue Office, a tax authority, also yours. Running it again skips whatever is already done.
 
-Steps 3 to 5 below are the long way, with a different person for each role, as it works on a real deployment.
+Everything after that is in the web app, as that one person. The menu at the top left of the sidebar switches between your personal account and each organization.
+
+1. **Wait for the council.** With all three seats filled, your nodes make the key together and the council becomes active within a minute or two. `scripts/local.sh status` shows it. For about a minute after that, `status` may still mark the seats FAIL while the nodes save their key shares; run it again.
+2. **Accredit the authority.** Open Example Revenue Office, **Create the account**, and under **Approval to file** add any PDF as its paper. As the operator, **Organizations → Propose to custodians**. As Alder, then as Birch, approve it on the **Council** page. As the operator, **Council and rules → Apply**.
+3. **Your money.** In your personal account, on **Home**, **Turn on** private payments: 10 test USDC are added.
+4. **Your business.** **Add an organization → Set up a business**. On its **Money** page, **Create the account** and **Turn on** private payments. Copy its address from **Add money**.
+5. **A private payment.** Back in your personal account, **Send** 1.50 USDC to the business. Look the payment up on stellar.expert: the amount is not there.
+6. **A warrant on your own account.** As Example Revenue Office, **Warrants → File a warrant**, with your personal account's address (under **Add money** on Home), dates ending today, any PDF as the order, and a reference. As Alder and as Birch, open it under **Reviews**, read the order and approve.
+7. **Open the records.** About three minutes after filing, as Example Revenue Office, open the warrant and choose **Open records**. The 1.50 payment appears, checked against Stellar. In your personal account, **Record requests** shows who looked; the public record shows every step.
+8. **Block and unblock.** As Example Revenue Office, **Ask Warrant Desk to block it**. As the operator, **Restrictions → Requests → Block the account**, then **Unblock**.
+9. **The bank.** On Home or on the business's Money page, **Add money → A bank account**, or **Withdraw → To a bank**. The Stellar Development Foundation's test anchor opens its own form in a small window.
+10. **Another product on top.** See [step 9](#9-another-product-on-top). It needs no other email: the example page's accounts are made with passkeys alone.
+
+Only two things need a second person, because nobody may approve their own request: verifying someone's identity at the compliance desk, and payments that need two officers ([step 8](#8-officers-two-approvals-and-the-bank)). They are optional. For either, sign up a second person in a private window with another made-up address; the code appears at http://localhost:8025. One computer can ask for five sign-up codes every ten minutes.
+
+Steps 3 to 8 below are the long way, with a different person for each role, as it works on a real deployment.
 
 #### 3. Become the operator
 

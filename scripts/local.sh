@@ -301,18 +301,21 @@ demo() {
   cat <<EOF
 Switch between your organizations with the menu at the top left.
 
- 1. Wait for the council. The three seats are already filled, so the nodes
-    generate the auditor key together; within a minute or two the council is
-    active (scripts/local.sh status shows each node's key share).
+ 1. Wait for the council: within a minute or two it is active
+    (scripts/local.sh status shows it; for a minute after that the seats may
+    still show FAIL while the nodes save their key shares).
  2. Accredit the authority. Open Example Revenue Office, create its account and
-    add a paper showing its powers (any PDF). Then, as the operator,
-    Organizations -> Propose to custodians. As Alder and as Birch, approve it on
-    the Council page. As the operator, Council and rules -> Apply.
- 3. Add a holder. In a private window or another browser profile, sign up at
-    $PUBLIC_ORIGIN/signup with any other email (the code is at $MAIL_UI).
-    On Home, turn on private payments: 10 test USDC are added.
- 4. File a warrant on that holder as Example Revenue Office, and carry on from
-    step 7 of "Run it yourself" in the README.
+    add any PDF as its paper. As the operator, Organizations -> Propose to
+    custodians. As Alder and as Birch, approve it on the Council page. As the
+    operator, Council and rules -> Apply.
+ 3. In your personal account, turn on private payments on Home: 10 test USDC.
+ 4. Add an organization -> Set up a business, create its account and turn on
+    its payments, then send it 1.50 from your personal account.
+ 5. As Example Revenue Office, file a warrant on your own personal account,
+    dates ending today. As Alder and as Birch, approve it under Reviews. About
+    three minutes later, open the records.
+ You need no other email. The README, "The quickest way: one email, every
+ role", has the rest: blocking, the bank and the developer example.
 EOF
 }
 
