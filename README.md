@@ -1,6 +1,8 @@
 # Warrant Desk
 
-Warrant Desk is a compliance operator for confidential USDC on Stellar. People and businesses hold and pay in USDC whose balances and transfer amounts are encrypted on-chain. Lawful access still exists, but only under these conditions:
+**Private USDC payments, with lawful access that is public, limited and shared.**
+
+Warrant Desk is a compliance operator for confidential USDC on Stellar. People and businesses hold and pay in USDC whose balances and transfer amounts are encrypted on-chain, so the public cannot read them. Other products can offer the same accounts to their own users through two SDKs. Lawful access still exists, but only under these conditions:
 
 - **No single party can decrypt.** The auditor key is split 2-of-3 between independent custodians. Nobody holds it whole, the operator included.
 - **Access needs a warrant.** An accredited authority files a warrant for one account over one period. Two custodians must approve it before anything is disclosed.
@@ -9,7 +11,51 @@ Warrant Desk is a compliance operator for confidential USDC on Stellar. People a
 
 It is built on the OpenZeppelin confidential token (`stellar-confidential` v0.8.0) and OpenZeppelin smart accounts (`stellar-accounts` v0.8.0). It runs on Stellar testnet today.
 
-**Try it:** the live site is [warrant-desk.fly.dev](https://warrant-desk.fly.dev), with three custodian nodes running. To play every role yourself (operator, custodians, an authority and account holders), run the whole system on your own machine with one script: see [Run it yourself](#run-it-yourself).
+**Try it:** the live site is [warrant-desk.fly.dev](https://warrant-desk.fly.dev), with three custodian nodes running. To play every role yourself (operator, custodians, an authority and account holders), run the whole system on your own machine with one script: see [Run it yourself](#run-it-yourself). To build on it, start at [For developers](#for-developers-warrant-desk-in-your-product).
+
+## Contents
+
+1. [The solutions at a glance](#the-solutions-at-a-glance)
+2. [Proof on Stellar](#proof-on-stellar)
+3. [Each solution in more detail](#each-solution-in-more-detail)
+4. [Who it is for and who pays](#who-it-is-for-and-who-pays)
+5. [For developers](#for-developers-warrant-desk-in-your-product)
+6. [Run it yourself](#run-it-yourself)
+7. [Parties](#parties)
+8. [System overview](#system-overview)
+9. [On-chain contracts](#on-chain-contracts)
+10. [Off-chain services](#off-chain-services)
+11. [Key flows](#key-flows)
+12. [Cryptography](#cryptography)
+13. [Trust model](#trust-model)
+14. [Known limitations](#known-limitations)
+15. [Repository layout](#repository-layout)
+16. [Development](#development)
+17. [Testnet deployment](#testnet-deployment)
+18. [Live deployment](#live-deployment)
+19. [Status](#status)
+20. [License](#license)
+
+## The solutions at a glance
+
+Warrant Desk is ten pieces that work together. Each one is built and running on Stellar testnet today.
+
+| | Solution | For | What it gives them | Where to find it |
+|---|---|---|---|---|
+| 1 | **Private account** | People | A USDC account whose balance and payment amounts the public cannot read, controlled by a passkey. No seed phrase, no XLM needed | Sign up, then **Home** |
+| 2 | **Business account** | Businesses | The same private balance, plus payroll and, if the business chooses, two officers for every payment | **Add an organization → Set up a business** |
+| 3 | **Bank transfers** | People and businesses | Money in from a bank and out to a bank, through a Stellar anchor | **Home → Add money** or **Withdraw** |
+| 4 | **Identity and limits** | People and businesses | A passport-chip check with Self (or the compliance desk) that lifts the 500 USDC monthly limit | **Identity** |
+| 5 | **Lawful access by warrant** | Tax offices, regulators, courts | One account's records for one period, only after two of three custodians approve | The authority's **Warrants** page |
+| 6 | **Custodian council** | Independent custodians | One share of the key that opens records, a node that holds it, and a public vote on every warrant | The custodian's **Reviews**, **Council** and **Node** pages |
+| 7 | **The public record** | Anyone | Every warrant, vote, disclosure, refusal, block and rule, read from Stellar. No account needed | **Public record** in the site header |
+| 8 | **Sealed documents** | Everyone who handles papers | Court orders, registration papers and applications encrypted to the passkeys of the people who need them | Inside warrants, applications and verification |
+| 9 | **Developer platform** | Other products | Private USDC accounts for their own users, through a browser SDK, a server SDK, signed webhooks and a console | **Developers** in the site header, or [`/developers/docs`](https://warrant-desk.fly.dev/developers/docs) |
+| 10 | **Operator console** | Warrant Desk staff | Onboarding, identity and business checks, blocks, governance proposals, developer apps and a staff audit log | The operator's workspace |
+
+**How they fit together.** A person's or a business's money is private (1 to 4). The only way to read it is a warrant from an accredited authority (5). The key that opens it is split between three custodians, and any two must agree (6). Every step is on the public record (7), and the papers behind each step are readable only by the people who need them (8). Other products put the same accounts inside their own apps (9). Warrant Desk runs the service and pays the network fees, but cannot read anyone's money (10).
+
+What is proposed but not built, such as fees and live (mainnet) mode, is listed under [Who pays](#who-it-is-for-and-who-pays) and [Known limitations](#known-limitations).
 
 ## Proof on Stellar
 
@@ -33,7 +79,7 @@ Each step below happened on the live deployment and can be checked on stellar.ex
 
 > **What the proofs do not guarantee yet.** The confidential token's proofs are UltraHonk proofs in the non-zero-knowledge flavour, because that is the only flavour Soroban's verifier accepts today. Stellar's documentation says: "The current verifier accepts only non-zero-knowledge UltraHonk proofs, so OpenZeppelin does not guarantee that proofs keep balances and amounts private" ([Stellar privacy docs](https://developers.stellar.org/docs/build/apps/privacy); [OpenZeppelin's notes](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/packages/confidential/README.md)). Amounts and balances are encrypted on-chain, but a proof may still leak something about them. Nethermind is building the zero-knowledge verifier; OpenZeppelin says adopting it changes the proving recipe and the verifier dependency, not the circuits or the verification keys. Until then, this is a testnet system and should not hold real money.
 
-## What it offers
+## Each solution in more detail
 
 | | |
 |---|---|
@@ -46,6 +92,9 @@ Each step below happened on the live deployment and can be checked on stellar.ex
 | **Warrants, not a back door** | An accredited authority files a warrant for one account and one period. Two of three custodians must approve it. The disclosed amounts are sealed to that authority. The holder is told. A verified account can be named only by authorities of its own country; an unverified account has no country on record, so any accredited authority may name it. |
 | **Documents only their readers can open** | Signed orders, registration papers and authorities' papers are encrypted in the browser to the passkeys of the people who need them. The operator stores ciphertext. |
 | **A public record** | Filings, votes, disclosures, refusals, rule changes and the deny list are on Stellar. Anyone can read them without an account. |
+| **A council of custodians** | Three custodians each hold one share of the key that opens records, on a node they run. The key was made by the three nodes together and never exists in one place. A custodian reads each warrant's signed order and votes with a public note; any two decide. Custodians are seated by the operator, and at least two of three must be independent of it. |
+| **Private USDC in other products** | A product creates an app in the developer console, adds two packages, and its users get Warrant Desk accounts made with passkeys on the product's own site, with the same privacy, limits and warrants. Warrant Desk pays their network fees. See [For developers](#for-developers-warrant-desk-in-your-product). |
+| **An operator console** | Warrant Desk's staff add and check organizations, read applications, verify people and businesses, block accounts with a public reason, propose changes to the custodians, oversee developer apps (suspend or resume one), and read a log of what every member of staff did. Nobody approves their own request. |
 
 A legal name locks at a different moment for each kind of organization: a business when the compliance desk verifies it, an authority once it is accredited, a custodian once it is seated. The operator can always rename itself, because it has no verification step. There is no on-chain rename: the name used in an accreditation or a seating is the name at that moment.
 
@@ -72,56 +121,76 @@ Warrant Desk is that operator. The auditor key is split 2-of-3 between custodian
 | Authorities (tax offices, courts, regulators) | A defined way to obtain one account's records for one period, and to ask for an account to be blocked | Accreditation, warrants, sealed warrants, block requests |
 | Custodians | A seat on a council that approves or refuses each warrant, with every vote public | Custodian node, key generation, voting, resharing |
 | The operator | The tools to run all of it: identity checks, a deny list, the fee relayer and governance proposals | Operator console, compliance desk, restrictions, audit log |
+| Other products | Private USDC accounts for their own users, without running any of this | Client and server SDKs, developer console, webhooks |
 
 **Who pays. This part is proposed, not built.** Warrant Desk charges nothing today. The operator pays every network fee through its relayer, and about 470 XLM every 90 days in contract rent (see [Known limitations](#known-limitations)). A real operator could pay for this in these ways:
 
 - **Holders and businesses.** A fee where USDC enters or leaves the confidential balance, since those amounts are public anyway, and a monthly fee for business accounts that run payroll. Nothing in the contracts takes a fee today.
 - **Custodians.** The operator pays each seat a fee. A custodian's reason to refuse a bad warrant is its reputation, because every vote is on the public record. No payment to custodians exists today.
 - **Authorities.** We would not charge them per warrant, because that makes lawful access a product to sell. This is an open question.
+- **Other products.** A monthly fee per app or per active account, once live mode exists. The developer platform is free today.
 
 **What is not proven.** No real users: the live site's accounts are the team's own test accounts. The confidential token is a testnet release, and its proofs are not yet zero-knowledge (see [What the proofs do not guarantee yet](#proof-on-stellar)). No lawyer has reviewed the warrant rules. All three custodians on the live site are run by the team. Warrant Desk is an operator, not an issuer: Circle issues the USDC. Its deny list refuses transfers inside the confidential token; it does not freeze USDC itself.
 
 ## For developers: Warrant Desk in your product
 
-Other products can offer the same private USDC accounts without running any of this. A developer creates an app under **Developers** in the web app, gets a publishable key for their web pages and a secret key for their server, and adds two packages:
+Other products can offer the same private USDC accounts without running any of this. The product keeps its own screens and brand; Warrant Desk provides the accounts, the privacy, the compliance and the network fees.
 
-- **`@warrant-desk/client`** runs in their pages. Their users create accounts with passkeys made on the product's own domain, turn on private payments, move USDC in, pay each other privately and withdraw. The keys never leave the browser, and Warrant Desk pays the network fees. The SDK has no screens: the product keeps its own design.
-- **`@warrant-desk/server`** runs on their server, with no dependencies. It lists the app's accounts, links them to the product's own user ids, reads events, and checks the signature on each webhook.
+**How an integration works**
 
-Accounts made through an app are ordinary Warrant Desk accounts: the same token, monthly limits, deny list and warrants. Apps get webhooks for what happens to their accounts (an account ready, a payment received, a warrant filed or approved, a block), signed with HMAC-SHA256 and retried for up to a day and a half. Payment events never carry the amount. The app's team manages keys (shown once, rolled or revoked), allowed web addresses, webhook endpoints and deliveries, the team and usage in the console. Warrant Desk staff can suspend an app, which refuses its keys at once.
+1. **Create an app.** Sign in, open **Developers** and choose **New app**. You get a publishable key (`pk_test_…`) for your web pages and a secret key (`sk_test_…`) for your server. The secret key is shown once.
+2. **Allow your site.** Under **Settings**, add the web addresses your pages run on. Browsers on any other address are refused.
+3. **Add the client SDK to your pages.** Your users create accounts with passkeys made on your own domain, turn on private payments, move USDC in, pay each other privately and withdraw. Their keys never leave the browser.
+4. **Add the server SDK to your server.** List your app's accounts, link them to your own user ids, and read events.
+5. **Receive webhooks.** Add an endpoint under **Webhooks**. Warrant Desk posts each event (an account ready, a deposit, a payment sent or received, a warrant filed or approved, a block) and signs it; the server SDK checks the signature.
+
+**The two packages**
+
+- **`@warrant-desk/client`** runs in the browser. It has no screens, so the product keeps its own design.
+- **`@warrant-desk/server`** runs on Node.js with no dependencies: accounts, events and webhook signatures.
+
+Install them from the live service until they are on npm:
+
+```sh
+npm install https://warrant-desk.fly.dev/api/sdk/warrant-desk-client.tgz \
+            https://warrant-desk.fly.dev/api/sdk/warrant-desk-server.tgz
+```
+
+**What your users get.** Accounts made through an app are ordinary Warrant Desk accounts: the same token, monthly limits, deny list and warrants. Your product shows the notices the SDK gives it, such as a warrant about the account. Neither your product nor Warrant Desk can move a user's money; only their passkey can.
+
+**The console** (`/developers` in the web app) is where the app's team manages:
+
+| Section | What it holds |
+|---|---|
+| Get started | A setup checklist, the app's numbers, and code to copy |
+| API keys | New, rolled and revoked keys. A key is shown once |
+| Webhooks | Endpoints, the events each receives, its signing secret, every delivery and a retry button |
+| Accounts | Every account made through the app, with search |
+| Events | Everything that happened to the app's accounts |
+| Usage | Accounts, transactions and network fees over 30 days |
+| Team | Owners, admins and viewers |
+| Settings | The app's name, allowed web addresses, and closing the app |
+
+**Limits and rules**
 
 | | |
 |---|---|
-| Console | `/developers` in the web app |
-| Documentation | `/developers/docs` |
+| Mode | Test mode only: Stellar testnet and test USDC. Live keys are refused |
+| Network fees | Paid by Warrant Desk, up to 2,000 transactions per app per day |
+| Webhook signature | Header `WD-Signature: t=<unix time>,v1=<HMAC-SHA256 of "t.body">`, accepted within 5 minutes |
+| Webhook retries | After 1 minute, 5 minutes, 30 minutes, 2, 5, 10 and 24 hours; then marked failed (8 attempts in all). Any delivery can be sent again from the console |
+| Webhook addresses | Public `https` on the live service; `http://localhost` is allowed on a copy running on your machine |
+| Privacy of events | Payment events never carry the amount |
+| Oversight | Warrant Desk staff can suspend an app, which refuses its keys at once. Its users keep their accounts and money |
+
+| | |
+|---|---|
+| Console | [`/developers`](https://warrant-desk.fly.dev/developers) in the web app |
+| Documentation | [`/developers/docs`](https://warrant-desk.fly.dev/developers/docs) |
 | Packages | Built by `node scripts/pack-sdks.mjs` and served at `/api/sdk/warrant-desk-client.tgz` and `/api/sdk/warrant-desk-server.tgz` |
-| Example | [`examples/quickstart`](examples/quickstart): a page and a webhook server |
+| Example | [`examples/quickstart`](examples/quickstart): a page and a webhook server that use both packages |
 
 **Not built yet.** Live mode (the service runs on testnet only), identity verification for accounts made through apps (so they keep the 500 USDC monthly limit), bank transfers through the SDK, native mobile SDKs, and packages on npm.
-
----
-
-## Contents
-
-1. [Proof on Stellar](#proof-on-stellar)
-2. [What it offers](#what-it-offers)
-3. [Who it is for and who pays](#who-it-is-for-and-who-pays)
-4. [For developers](#for-developers-warrant-desk-in-your-product)
-5. [Run it yourself](#run-it-yourself)
-6. [Parties](#parties)
-7. [System overview](#system-overview)
-8. [On-chain contracts](#on-chain-contracts)
-9. [Off-chain services](#off-chain-services)
-10. [Key flows](#key-flows)
-11. [Cryptography](#cryptography)
-12. [Trust model](#trust-model)
-13. [Known limitations](#known-limitations)
-14. [Repository layout](#repository-layout)
-15. [Development](#development)
-16. [Testnet deployment](#testnet-deployment)
-17. [Live deployment](#live-deployment)
-18. [Status](#status)
-19. [License](#license)
 
 ---
 
@@ -137,6 +206,7 @@ There is no demo video: you can use the real thing, in either of two ways.
 | Custodian nodes | Three, on Fly.io | Three, on your machine |
 | Emails | Sent for real | Caught on your machine and shown at http://localhost:8025 |
 | Identity checks | Self, with real passports | The compliance desk (you), or Self if you add credentials |
+| Developer platform | Create an app and use the SDKs from your own site; webhooks go to public `https` addresses | The same, and webhooks can go to `http://localhost` |
 
 Both use Stellar **testnet**. The USDC is test money from a faucet, and every fee is paid in free testnet XLM.
 
@@ -151,6 +221,8 @@ Open [warrant-desk.fly.dev](https://warrant-desk.fly.dev).
 3. **Turn on private payments** on Home. Your browser makes the first proof, and 10 test USDC are added; your passkey is asked three times. After that, *Get test USDC* gives 10 more once a day.
 4. **Use the confidential wallet.** Pay another account, and withdraw. The amounts you send are encrypted on-chain: look the transaction up on stellar.expert and you see commitments, not the amount.
 5. **Identity.** The live site verifies people with Self from a real electronic passport (the kind with a chip), scanned with the Self app on a phone that has NFC. Self shares only that you are 18 or over and not sanctioned, and the passport's country; never your name, number or photo. Each check costs the operator Self credits, and the site runs on Stellar's test network. Verifying lifts the monthly limit. On your own machine the compliance desk (you) verifies people instead.
+
+6. **Build on it.** Open **Developers**, create an app, add your site's address under **Settings**, and follow [`examples/quickstart`](examples/quickstart) or the [developer documentation](https://warrant-desk.fly.dev/developers/docs).
 
 You can set up a business of your own on the live site straight away: **Add an organization → Set up a business**. Authorities and custodians apply with their papers, and the operator checks each application before it joins, so to try those roles quickly, use Option B.
 
@@ -272,6 +344,20 @@ You need a business with an active council (steps 3 and 4, or the shortcut), and
 
 If you set up an earlier copy of Warrant Desk on this machine, `scripts/local.sh start` adds the team policy contract to your deployment by itself.
 
+#### 9. Another product on top
+
+1. Signed in as anyone, open **Developers → New app**. Give it a name and the address `http://localhost:5199`, and copy both keys.
+2. Under **Webhooks**, add `http://localhost:5198/webhooks` and copy its signing secret.
+3. Put the keys and the secret in `examples/quickstart/.env` (template in [`.env.example`](examples/quickstart/.env.example)), with `http://localhost:8080` as both API addresses.
+4. Start the example's webhook server and page:
+
+   ```sh
+   pnpm --filter warrant-desk-quickstart server   # :5198
+   pnpm --filter warrant-desk-quickstart dev      # http://localhost:5199
+   ```
+
+5. On http://localhost:5199, create an account, turn on payments, get test USDC and pay a second account made in another browser profile. The signed webhooks appear on the page, and the app's **Accounts**, **Events** and **Usage** fill in the console.
+
 #### Your own Postgres
 
 Without Docker, give the script any Postgres 14 or later. Then use Gmail or another SMTP service for email, in `apps/api/.env` (template in [`apps/api/.env.example`](apps/api/.env.example)):
@@ -298,6 +384,7 @@ With `SELF_API_KEY`, `SELF_FLOW_ID` and `SELF_WEBHOOK_SECRET` in `apps/api/.env`
 | **Custodian** | Holds one share of the auditor key, runs a node, votes on warrants and governance | Applies with its papers, or is invited by the operator. Seated by the operator; at least two of three must be independent of it |
 | **Operator** | Runs onboarding, identity verification, the archive and the relayer; proposes changes | Holds the registry's operator role and the policy's KYC and compliance roles |
 | **Public** | Reads the transparency log and checks disclosures | No account needed |
+| **Developer** (another product) | Offers private USDC accounts to its own users through the SDKs | Anyone signed in creates an app under Developers and gets its keys; staff can suspend it |
 
 Law enforcement is deliberately not a requester kind in the default rules. Police reach an account through a court, which files as `Court`.
 
@@ -475,6 +562,7 @@ Built with Fastify 5 on Postgres.
 | **Public endpoints** | `/public/log`, `/public/warrants/:id` and `/public/council` for the transparency log. `/public/key-shares` lists every version of the custodians' public key shares. `/archive/...` serves raw events for wallet recovery and auditors |
 | **Joining** | `POST /orgs` sets up a business owned by whoever creates it. Authorities and custodians apply: `POST /applications` starts a draft, held by an organization in status `applied` with nobody in it, so its papers use the documents store (kinds `authority` and the new `custodian`, sealed to the applicant and to staff). `POST /applications/:id/send`, `PUT` to correct, `/withdraw`. Staff read `GET /operator/applications` and decide with `POST /operator/applications/:id/decision` (`approve`, `correct` with a note, `decline` with a reason). Approving makes the applicant the owner; declining or withdrawing deletes the organization and its papers. Nobody decides their own application, and each step is in the audit log and emailed |
 | **Operator console** | Create organizations, send invitations, read applications, read the audit log |
+| **Developer platform** | Apps, their team, keys and allowed web addresses (`/developer/apps/...`, signed in). Keys are stored as SHA-256 hashes and shown once. The browser SDK calls `/v1/client/...` with a publishable key, checked against the request's origin; the server SDK calls `/v1/app`, `/v1/accounts` and `/v1/events` with a secret key. An app's accounts are passkey smart accounts deployed by the relayer, under a salt derived from the app. Events are derived from the archive and posted to webhook endpoints, signed with HMAC-SHA256 and retried with backoff. Staff suspend and resume apps (`/operator/developer-apps`). `/sdk/:file` serves the two SDK packages |
 
 **What the relayer will pay for.** It pays fees but never acts as an authorizer:
 
@@ -485,7 +573,7 @@ Built with Fastify 5 on Postgres.
   - `factory.create`;
   - management calls on accounts the user controls;
   - a USDC payment to the network's anchor from an account the user controls, only when the anchor confirms, with that account's own sign-in, that the account's withdrawal is waiting for exactly that amount at exactly that address.
-- Limits: a 500-transaction daily allowance per user, and a 5 XLM fee cap per call.
+- Limits: a 500-transaction daily allowance per user, 2,000 a day per developer app, and a 5 XLM fee cap per call.
 - Channel accounts are locked with Postgres advisory locks, so several API instances can share them.
 - Every relayed transaction is recorded in `relayed_transactions`.
 
@@ -515,7 +603,9 @@ Setup for custodians is in [`apps/node/README.md`](apps/node/README.md).
 
 ### Web app (`apps/web`)
 
-React, Vite and TanStack Query, against the API only. There is no local or sample data: every screen reads the API, which reads Postgres and the chain. The sidebar is built from the person's memberships, so one person can be a holder, an officer of an authority and a custodian at the same time.
+React, Vite and TanStack Query, against the API only. There is no local or sample data: every screen reads the API, which reads Postgres and the chain.
+
+**Finding your way.** Public pages share one header: **Guide**, **Developers** (documentation, quickstart, your apps) and **Public record** (its six lists), each menu saying in a line what the page holds; on a phone they fold into one grouped menu. Signed in, a workspace switcher chooses between the person and each organization they belong to, and the sidebar shows that workspace's pages. One person can be a holder, an officer of an authority and a custodian at the same time. On a phone the sidebar becomes a drawer, with the first four pages in a bottom bar, and pages with many sections fold them into one menu button.
 
 | Area | Screens | What they do |
 |---|---|---|
@@ -525,7 +615,8 @@ React, Vite and TanStack Query, against the API only. There is no local or sampl
 | Organization | Overview | Members and invitations, the organization's smart account, and its legal name until verification locks it. KYB for businesses |
 | Authority | Warrants, file a warrant, warrant detail | Files `file_warrant` from the authority's account, with the legal instrument hashed on the device. Withdraws, unseals, and collects and opens disclosures in the browser. Asks Warrant Desk to block the account a warrant names, with a public reason and a private note |
 | Custodian | Warrants to review, council, node | `vote_warrant` with a public note, and a local hash check of the instrument. Proposal votes and `accept_nomination`. Activate the prepared node; seating puts that seat online |
-| Operator | Overview, organizations, council and rules, enforcement, staff audit trail | Service and signer health. Onboarding with owner invitations, and an Applications tab where staff read each application's papers and approve it, ask for a correction or decline it. Seating custodians while the council forms, then proposals with execute and withdraw. Deny list and suspensions, and authorities' requests to block an account: block with a public reason or decline with an answer. The holder is emailed when blocked or unblocked |
+| Developers | Apps, app (get started, API keys, webhooks, accounts, events, usage, team, settings), documentation | Create an app and see its keys once; allowed web addresses; webhook endpoints with their secrets, deliveries and retries; the app's accounts and events; 30 days of usage; owners, admins and viewers. The documentation is public at `/developers/docs` |
+| Operator | Overview, organizations, council and rules, enforcement, developer apps, staff audit trail | Service and signer health. Onboarding with owner invitations, and an Applications tab where staff read each application's papers and approve it, ask for a correction or decline it. Seating custodians while the council forms, then proposals with execute and withdraw. Deny list and suspensions, and authorities' requests to block an account: block with a public reason or decline with an answer. The holder is emailed when blocked or unblocked. Developer apps: every app, and suspend (with a reason) or resume |
 | Public | Transparency log, warrant, council, authorities, refusals, rules by country | Read models folded from archived events, linked to stellar.expert |
 
 - [`src/lib/client.ts`](apps/web/src/lib/client.ts) holds the passkey session, the PRF root secret, and `relay()`.
@@ -669,6 +760,7 @@ The independence rule requires at least two of three custodians to be independen
 - **PRF is required.** Authenticators without the PRF extension can sign in but cannot hold a confidential balance. The web app says so.
 - **Rent.** Keeping the deployment alive costs the operator about 470 XLM per 90 days, mostly rent on contract code. The API's upkeep pays it from the relayer channels, which must stay funded.
 - **Fixed parameters.** Delays and baseline rules are constructor parameters. Changing them takes governance (`SetProfile`) for profiles, or a new registry that carries the council over.
+- **Accounts made through developer apps are unverified.** The SDK has no identity check yet, so these accounts keep the 500 USDC monthly limit, and as unverified accounts they can be named by any accredited authority. The SDK packages are served by the API, not yet published on npm, and only test mode exists.
 - **A carried-over deployment depends on its earlier registry.** The token reads the council key from it on every payment, so it must stay alive (the upkeep sees to it). Countries assigned to their own rule set are not carried over: the live deployment had none.
 
 ---
@@ -714,6 +806,9 @@ cd contracts && cargo test && stellar contract build && cd ..
 (cd packages/chain && npx vitest run)          # reads testnet
 (cd apps/node && npx vitest run)               # three nodes over HTTP; one suite reads testnet
 (cd apps/api && npx vitest run)                # needs Postgres (database warrant_desk_test); the relayer suite uses testnet
+(cd packages/client && npx vitest run)
+(cd packages/server && npx vitest run)
+node scripts/pack-sdks.mjs                     # builds the two SDK packages into dist/sdk
 
 # API: scripts/dev-api.sh sets the role keys from the stellar CLI keystore
 scripts/dev-api.sh
@@ -797,6 +892,7 @@ The roles (admin, KYC service, compliance desk, operator and three relayer chann
 | Authorities | One accredited by two custodian votes on 17 December 2026, carried over with that date ([approved authorities](https://warrant-desk.fly.dev/public/authorities)) |
 | Identity | Self, with a live key since 19 December 2026: it accepts real electronic passports, and each finished check costs Self credits |
 | Email | Sent through SMTP |
+| Developer platform | Live since 21 December 2026 in test mode: the console at [/developers](https://warrant-desk.fly.dev/developers), the [documentation](https://warrant-desk.fly.dev/developers/docs), and both SDK packages at `/api/sdk/` |
 | Contracts | Token, policy, verifier and accounts deployed on 16 December 2026. The registry was replaced on 18 December 2026 by carrying the council over, so warrants may name unverified accounts. Balances, accounts and verifications did not move |
 
 `DEPLOYMENT=production scripts/deploy-testnet.sh` deployed it, and `scripts/carry-over.sh production` moved it to the current registry. The web build picks the deployment with `VITE_WD_DEPLOYMENT` (the Docker build argument `WD_DEPLOYMENT`), and the API and nodes with `WD_NETWORK`.
@@ -835,7 +931,8 @@ Each node's state key is in `.council/production/` (gitignored). Back it up offl
 | Contracts (7) | Done, with 57 unit tests. Built copies in `contracts/wasm` |
 | SDK (cryptography, prover, wallet, threshold, documents) | Done; 40 tests, including real proofs verified on testnet |
 | Custodian node | Done; 11 tests (three nodes over HTTP: key generation, disclosure opened end to end, refusals, sealed warrants including unverified subjects, resharing) |
-| API (auth, identity, accounts, relayer, archive, notices, documents, faucet) | Done; 65 tests, plus 10 that need a running local council. They include passkey sign-up, Self webhook signatures and one-document-one-account, the compliance desk's checks of people and businesses, account deployment, passkey-signed relayed calls on testnet, encrypted documents and their readers, authorities' requests to block an account, a legal name that locks after verification, a once-a-day testnet faucet, and one-origin serving |
+| API (auth, identity, accounts, relayer, archive, notices, documents, faucet, developer platform) | Done; 128 tests in 21 files. They include passkey sign-up, Self webhook signatures and one-document-one-account, the compliance desk's checks of people and businesses, account deployment, passkey-signed relayed calls on testnet, encrypted documents and their readers, authorities' requests to block an account, a legal name that locks after verification, a once-a-day testnet faucet, one-origin serving, and the developer platform's keys, origins, quotas, webhooks and suspension |
+| Developer platform (client and server SDKs, console, docs) | Done in test mode. SDK unit tests (3 and 3), and an end-to-end run with the packages downloaded from the live site: two accounts made through an app, a private payment, a withdrawal, and every webhook received and verified |
 | Web app | Every party's screens, the confidential wallet, payroll and documents run on the API and the chain. Proofs are generated in the browser. Pages load on demand; the Stellar SDK, signing code and prover load only where they are used |
 | Run it yourself | `scripts/local.sh` sets up and runs every service from a fresh clone, with its own contracts, keys, database and mail catcher |
 | Live site | warrant-desk.fly.dev with three custodian nodes, an active council and eight accredited authorities. See [Live deployment](#live-deployment) |
