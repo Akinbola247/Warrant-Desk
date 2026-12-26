@@ -50,7 +50,7 @@ export default function Docs() {
   const chapters: Chapter[] = [
     { id: 'start', title: 'What Warrant Desk is', body: (
       <>
-        <p>Warrant Desk lets you hold and send USDC without showing the world how much. If an authority wants to see an account’s payments, it has to ask in public, and two of three custodians have to agree. On the hosted site the team runs the three custodian nodes.</p>
+        <p>Warrant Desk lets you hold and send USDC without showing the world how much. The proofs are not yet zero-knowledge, so a proof may still leak something about an amount. If an authority wants to see an account’s payments, it has to ask in public, and two of three custodians have to agree. On the hosted site the team runs the three custodian nodes.</p>
         {test && <Note tone="info" title="This is a test network">Money here is test money. It has no value and cannot be cashed in.</Note>}
         <h3>Who takes part</h3>
         <Table cols={['Who', 'What they do', 'What they cannot do']} rows={[
@@ -112,6 +112,7 @@ export default function Docs() {
           { key: 5, cells: ['Your country, once verified', 'Everyone. Your name is not published'] },
           { key: 6, cells: ['Every warrant, vote and refusal', 'Everyone'] },
         ]} />
+        <p>The proofs are not yet zero-knowledge, so a proof may still leak something about a balance or an amount. Until that changes, this is a testnet system and should not hold real money.</p>
         <h3>What an approved warrant shows</h3>
         <p>The amounts of one account’s payments between the dates in the warrant, and the account’s balance after them.</p>
         <Note tone="warn" title="Paying someone who is under a warrant">When records are opened for an account that received a payment, they also show the sender’s balance right after that payment. This comes from how the private token encrypts payments.</Note>

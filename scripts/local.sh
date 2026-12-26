@@ -4,7 +4,7 @@
 #
 #   scripts/local.sh setup     once: packages, database, mail catcher, your own
 #                              contracts and role keys, three node keys
-#   scripts/local.sh start     start the API, the three nodes and the web app
+#   scripts/local.sh start     pack the SDKs, then start the API, the three nodes and the web app
 #   scripts/local.sh operator --email <you@example.org> [--name "Operator Ltd"] [--country GB]
 #                              create the operator and print its first
 #                              administrator's invitation link
@@ -206,6 +206,8 @@ start() {
   services_up
   team_contract
   api_env
+  say "Packing the SDK packages"
+  node scripts/pack-sdks.mjs || die "The SDK packages did not build. Fix the error above, then run scripts/local.sh start again."
   if running api; then echo "API already running"; else
     (cd apps/api; nohup npx tsx src/main.ts >> "$RUN/api.log" 2>&1 < /dev/null & echo $! > "$RUN/api.pid")
     wait_for http://localhost:8080/health API "$RUN/api.log" api

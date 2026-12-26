@@ -82,7 +82,7 @@ export default function DevDocs() {
   const chapters: Chapter[] = [
     { id: 'overview', title: 'What you get', body: (
       <>
-        <p>Warrant Desk gives your product private USDC accounts with the compliance already in place. You add two packages: one for your web pages, one for your server. Your users get accounts controlled by passkeys made on your own site, hold USDC whose payment amounts are encrypted on Stellar, and pay each other privately. Warrant Desk pays the network fees.</p>
+        <p>Warrant Desk gives your product private USDC accounts with the compliance already in place. You add two packages: one for your web pages, one for your server. Your users get accounts controlled by passkeys made on your own site, hold USDC whose payment amounts are encrypted on Stellar, and pay each other privately. The proofs are not yet zero-knowledge, so a proof may still leak something about an amount. On the hosted site the team runs the three custodian nodes. Warrant Desk pays the network fees.</p>
         <Table cols={['', 'Your product', 'Warrant Desk']} rows={[
           { key: 1, cells: [<b>The person’s screens</b>, 'Your design, your sign-up, your brand', 'Nothing: the SDK has no screens'] },
           { key: 2, cells: [<b>The money</b>, 'Never holds it, never sees amounts', 'Never holds it either: only the person’s passkey can move it'] },
@@ -184,7 +184,7 @@ const event = verifyWebhook(rawBody, req.headers['wd-signature'], process.env.WD
           'Warrant Desk’s compliance desk can block an account. A blocked account cannot send, receive, move money in or withdraw. Every block is public with its reason.',
           <>An approved authority can file a warrant to see one account’s payments for a period. It is opened only if two of three custodians approve. On the hosted site the team runs the three custodian nodes. Everything is on the <Lnk to="/public/log">public record</Lnk>.</>,
           <>You must show the person their notices: <code>account.notices()</code> in the browser, or the warrant.* and account.blocked events on your server.</>,
-          'You never see balances or payment amounts. You see that an account paid another, and when, as everyone can on Stellar.',
+          'You never see balances or payment amounts. You see that an account paid another, and when, as everyone can on Stellar. The proofs are not yet zero-knowledge, so a proof may still leak something about an amount.',
         ]} />
         <Note tone="warn" title="Your own obligations">Warrant Desk does not make your product licensed. Depending on where you operate and what you offer, you may need your own licences and checks on your users.</Note>
       </>

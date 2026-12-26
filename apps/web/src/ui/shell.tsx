@@ -418,8 +418,8 @@ export function PublicShell() {
 // ---------------------------------------------------------------- signing in
 
 const PLAIN: [IconName, string, string][] = [
-  ['lock', 'Amounts are private', 'Balances and payment amounts are encrypted. The addresses of both sides are public.'],
-  ['scale', 'Access needs approval', 'An approved authority must file a warrant, and two of three custodians must agree.'],
+  ['lock', 'Amounts are private', `Balances and payment amounts are encrypted. The addresses of both sides are public. The proofs are not yet zero-knowledge.${chain.network === 'testnet' ? ' The money here is testnet USDC.' : ''}`],
+  ['scale', 'Access needs approval', 'An approved authority must file a warrant, and two of three custodians must agree. On the hosted site the team runs the three custodian nodes.'],
   ['log', 'Every request is on record', 'Each warrant, vote and refusal is published for anyone to read.'],
 ];
 

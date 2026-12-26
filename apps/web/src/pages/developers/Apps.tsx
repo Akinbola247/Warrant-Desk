@@ -43,7 +43,7 @@ export default function Apps() {
             <Sec title="How it works">
               <Checks items={[
                 ['ok', 'Your users hold their own money', 'Each account is controlled by a passkey made on your site. Neither you nor Warrant Desk can move it.'],
-                ['ok', 'Amounts are private', 'Payments between accounts are encrypted on Stellar. Moving money in and out is public, like any deposit.'],
+                ['ok', 'Amounts are private', 'Payments between accounts are encrypted on Stellar. The proofs are not yet zero-knowledge. Moving money in and out is public, like any deposit.'],
                 ['ok', 'Compliance is built in', 'Limits, the public deny list and warrants approved by two of three custodians apply to every account. Your product shows the notices.'],
                 ['ok', 'No fees to set up', 'Warrant Desk pays the Stellar network fees for your users.'],
               ]} />

@@ -217,6 +217,44 @@ describe('custodian nodes', () => {
     reg.phaseNow = Phase.Active;
   });
 
+  it('files a warrant, refuses disclosure until it is approved, then opens the period amounts', async () => {
+    const t = now();
+    const out = transfer('ada', 'bola', 2_500_000_000n, t - 50 * DAY);
+    const incoming = transfer('bola', 'ada', 40_000_000n, t - 45 * DAY);
+    transfer('ada', 'bola', 11_000_000n, t - 70 * DAY); // before the window
+    indexEverywhere();
+
+    const delivery = box.x25519Keypair();
+    reg.file({
+      id: 8n, requester, subject: { named: ada }, from: t - 60 * DAY, to: t - 35 * DAY, embargoUntil: 0,
+      deliveryKey: delivery.publicKey,
+    });
+    expect(reg.warrants.get(8n)!.status).toBe(WarrantStatus.Pending);
+
+    const refused = await post(1, 8n);
+    expect(refused.status).toBe(403);
+    expect(refused.body.refusal?.code).toBe(21);
+    expect(reg.warrants.get(8n)!.status).toBe(WarrantStatus.Pending);
+    expect(reg.refusals.some((x) => x.warrant === 8n && x.code === 21)).toBe(true);
+
+    reg.setStatus(8n, WarrantStatus.Approved);
+    const one = await post(1, 8n);
+    expect(one.status).toBe(200);
+    expect(reg.warrants.get(8n)!.status).toBe(WarrantStatus.Approved);
+    const two = await post(2, 8n);
+    expect(two.status).toBe(200);
+    expect(reg.warrants.get(8n)!.status).toBe(WarrantStatus.Disclosed);
+
+    const amounts = amountsFrom(
+      8n,
+      openDisclosure(delivery.secretKey, 8n, one.body),
+      openDisclosure(delivery.secretKey, 8n, two.body),
+    );
+    expect(amounts.get(out.event.id)).toBe(2_500_000_000n);
+    expect(amounts.get(incoming.event.id)).toBe(40_000_000n);
+    expect(amounts.size).toBe(2);
+  });
+
   it('discloses exactly the subject’s transfers in the warrant period, openable only with two nodes', async () => {
     const t = now();
     const out = transfer('ada', 'bola', 1_250_000_000n, t - 20 * DAY);

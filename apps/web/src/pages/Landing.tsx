@@ -18,7 +18,7 @@ const PAYER = 'CBENK…7Q2A';
 const PAYEE = 'CJUNE…M4XT';
 
 const STORY: [string, string, string][] = [
-  ['You send a payment', 'You choose who to pay and how much. Your browser encrypts the amount before it leaves your device.', 'The network records which two accounts paid, and when. It cannot read how much.'],
+  ['You send a payment', 'You choose who to pay and how much. Your browser encrypts the amount before it leaves your device.', 'The network records which two accounts paid, and when. The amount is encrypted. The proofs are not yet zero-knowledge, so a proof may still leak something about it.'],
   ['An authority wants to look', 'It must already be approved by the custodians. Then it files a warrant for one account, one period and one legal document.', 'The warrant is public straight away. Where the rules allow it, the account can stay hidden at first.'],
   ['Three custodians decide', 'Each holds one part of the key. Each checks the document and votes in public. Two approvals are needed. On the hosted site the team runs the three nodes.', 'Two refusals end the request, and nothing is opened.'],
   ['Only that period opens', 'Two custodians each supply part of what is needed. The officer who filed puts it together in their own browser.', 'Payments outside those dates stay closed. The public sees that records were opened, not what they said.'],
@@ -169,7 +169,7 @@ export default function Landing() {
         <section className="hero">
           <div>
             <h1>Private payments.<br />Public oversight.</h1>
-            <p>Hold and send USDC without showing the world your balance. If an authority wants to look, it has to ask in public, and two of three custodians have to agree. On the hosted site the team runs the three custodian nodes.</p>
+            <p>Hold and send USDC without showing the world your balance. If an authority wants to look, it has to ask in public, and two of three custodians have to agree. On the hosted site the team runs the three custodian nodes. The proofs are not yet zero-knowledge, so a proof may still leak something about an amount.</p>
             <div className="acts">{start}<Btn to="/public/log">Read the public record</Btn></div>
             {test && <p className="fine">Running on Stellar’s test network. Money here is test money.</p>}
           </div>
@@ -202,7 +202,7 @@ export default function Landing() {
 
         <section className="sees" id="sees">
           <h2 className="rv">Who sees what</h2>
-          <p className="intro rv">Privacy here has clear edges. The amount is hidden. Everyone can see which two accounts made a payment, and every warrant and vote.</p>
+          <p className="intro rv">Privacy here has clear edges. The amount is encrypted. The proofs are not yet zero-knowledge, so a proof may still leak something about it. Everyone can see which two accounts made a payment, and every warrant and vote. On the hosted site the team runs the three custodian nodes.</p>
           <div className="rv"><Table cols={['Who', 'Your balance', 'A payment’s amount']} rows={SEES.map(([who, a, b]) => ({ key: who, cells: [<b>{who}</b>, <Yn v={a} />, <Yn v={b} />] }))} /></div>
           <p className="fine rv">Money is public at the moment it enters or leaves a private balance. Anyone can see those amounts.</p>
         </section>

@@ -2,7 +2,7 @@
 
 **Private USDC payments, with lawful access that is public, limited and shared.**
 
-Warrant Desk is a compliance operator for confidential USDC on Stellar. People and businesses hold and pay in USDC whose balances and transfer amounts are encrypted on-chain, so the public cannot read them. Other products can offer the same accounts to their own users through two SDKs. Lawful access still exists, but only under these conditions:
+Warrant Desk is a compliance operator for confidential USDC on Stellar. People and businesses hold and pay in USDC whose balances and transfer amounts are encrypted on-chain, so the public cannot read the amount from the record. The proofs are not yet zero-knowledge, so a proof may still leak something about an amount. The money is testnet USDC. Other products can offer the same accounts to their own users through two SDKs. Lawful access still exists, but only under these conditions:
 
 - **No single party can decrypt.** The auditor key is split 2-of-3 between custodians. Nobody holds it whole, the operator included. The registry requires at least two seats to be marked independent of the operator. On the live site the team runs all three nodes.
 - **Access needs a warrant.** An accredited authority files a warrant for one account over one period. Two custodians must approve it before anything is disclosed.
@@ -11,7 +11,7 @@ Warrant Desk is a compliance operator for confidential USDC on Stellar. People a
 
 It is built on the OpenZeppelin confidential token (`stellar-confidential` v0.8.0) and OpenZeppelin smart accounts (`stellar-accounts` v0.8.0). It runs on Stellar testnet today.
 
-**Try it:** the live site is [warrant-desk.fly.dev](https://warrant-desk.fly.dev), with three custodian nodes running. To play every role yourself (operator, custodians, an authority and account holders), run the whole system on your own machine with one script: see [Run it yourself](#run-it-yourself). To build on it, start at [For developers](#for-developers-warrant-desk-in-your-product).
+**Try it:** the live site is [warrant-desk.fly.dev](https://warrant-desk.fly.dev), with three custodian nodes running. One confidential payment and one finished warrant are already on that site: the payment is [611dce15…](https://stellar.expert/explorer/testnet/tx/611dce15c1e99e8b84bb858e42598ddacb432e3ede195e3ff3fe86c9bb2e75a6), and [warrant #1](https://warrant-desk.fly.dev/public/warrants/1) shows the filing, both votes and the disclosure. The transaction hashes are in [Proof on Stellar](#proof-on-stellar). To play every role yourself (operator, custodians, an authority and account holders), run the whole system on your own machine with one script: see [Run it yourself](#run-it-yourself). A local copy starts with no filed warrant; those steps need a passkey. To build on it, start at [For developers](#for-developers-warrant-desk-in-your-product).
 
 ## Contents
 
@@ -214,7 +214,7 @@ Both use Stellar **testnet**. The USDC is test money from a faucet, and every fe
 
 Open [warrant-desk.fly.dev](https://warrant-desk.fly.dev).
 
-1. **Read the public record without an account.** The [transparency log](https://warrant-desk.fly.dev/public/log), [the council](https://warrant-desk.fly.dev/public/council), [approved authorities](https://warrant-desk.fly.dev/public/authorities) and [rules by country](https://warrant-desk.fly.dev/public/rules) are folded from Stellar events. Each entry links to stellar.expert, so you can check it against the chain.
+1. **Read the public record without an account.** The [transparency log](https://warrant-desk.fly.dev/public/log), [the council](https://warrant-desk.fly.dev/public/council), [approved authorities](https://warrant-desk.fly.dev/public/authorities) and [rules by country](https://warrant-desk.fly.dev/public/rules) are folded from Stellar events. Each entry links to stellar.expert, so you can check it against the chain. [Warrant #1](https://warrant-desk.fly.dev/public/warrants/1) is already filed, approved by two custodians, and disclosed. The confidential payment that finished on the live site is [611dce15…](https://stellar.expert/explorer/testnet/tx/611dce15c1e99e8b84bb858e42598ddacb432e3ede195e3ff3fe86c9bb2e75a6).
 2. **Sign up** with your email and a passkey. The code arrives by email.
 3. **Turn on private payments** on Home. Your browser makes the first proof, and 10 test USDC are added; your passkey is asked three times. After that, *Get test USDC* gives 10 more once a day.
 4. **Use the confidential wallet.** Pay another account, and withdraw. The amounts you send are encrypted on-chain: look the transaction up on stellar.expert and you see commitments, not the amount.
@@ -263,6 +263,8 @@ This installs the packages, starts Postgres and the mail catcher, and creates yo
 ```sh
 scripts/local.sh start
 ```
+
+`scripts/local.sh start` also packs the two SDK packages, so a fresh clone serves `/api/sdk/warrant-desk-client.tgz` and `/api/sdk/warrant-desk-server.tgz`.
 
 Open **http://localhost:5179** (or your `WEB_PORT`). Use `localhost`, not `127.0.0.1`: passkeys are tied to the name. Every email the system sends, including sign-up codes and invitations, appears at **http://localhost:8025**, so any made-up address works and no real inbox is needed.
 
@@ -941,9 +943,9 @@ Each node's state key is in `.council/production/` (gitignored). Back it up offl
 
 | | |
 |---|---|
-| Contracts (7) | Done, with 57 unit tests. Built copies in `contracts/wasm` |
-| SDK (cryptography, prover, wallet, threshold, documents) | Done; 40 tests, including real proofs verified on testnet |
-| Custodian node | Done; 11 tests (three nodes over HTTP: key generation, disclosure opened end to end, refusals, sealed warrants including unverified subjects, resharing) |
+| Contracts (8) | Done, with 68 unit tests. Built copies in `contracts/wasm` |
+| SDK (cryptography, prover, wallet, threshold, documents) | Done; 40 tests, including real proofs. The live contracts verified those proofs on testnet: see [Proof on Stellar](#proof-on-stellar) |
+| Custodian node | Done; 12 tests (three nodes over HTTP: key generation, a warrant filed, refused until approved, disclosed and opened, refusals, sealed warrants including unverified subjects, resharing) |
 | API (auth, identity, accounts, relayer, archive, notices, documents, faucet, developer platform) | Done; 128 tests in 21 files. They include passkey sign-up, Self webhook signatures and one-document-one-account, the compliance desk's checks of people and businesses, account deployment, passkey-signed relayed calls on testnet, encrypted documents and their readers, authorities' requests to block an account, a legal name that locks after verification, a once-a-day testnet faucet, one-origin serving, and the developer platform's keys, origins, quotas, webhooks and suspension |
 | Developer platform (client and server SDKs, console, docs) | Done in test mode. SDK unit tests (3 and 3), and an end-to-end run with the packages downloaded from the live site: two accounts made through an app, a private payment, a withdrawal, and every webhook received and verified |
 | Web app | Every party's screens, the confidential wallet, payroll and documents run on the API and the chain. Proofs are generated in the browser. Pages load on demand; the Stellar SDK, signing code and prover load only where they are used |
