@@ -2,7 +2,10 @@
 import type { LogEntry, Proposal } from './queries';
 import { countryName, theCountry } from './countries';
 import { periodOf, short, unixDate, unixDateTime } from './format';
+import { shownOrgName } from './names';
 import type { ScopeRule } from './scope';
+
+const org = (name: unknown) => shownOrgName(s(name));
 
 export const KIND_NAMES = ['Tax authority', 'Financial regulator', 'Court', 'Law enforcement'];
 const s = (v: unknown) => String(v ?? '');
@@ -17,12 +20,12 @@ export function describe(e: LogEntry, names: Map<string, string>): { area: Area;
   const f = e.fields;
   const who = (v: unknown) => names.get(s(v)) ?? a(v);
   switch (e.name) {
-    case 'custodian_seated': return { area: 'council', title: `${s(f.name)} took custodian seat ${s(f.seat)}`, detail: f.independent ? 'Independent of the operator' : 'Run by the operator' };
+    case 'custodian_seated': return { area: 'council', title: `${org(f.name)} took custodian seat ${s(f.seat)}`, detail: f.independent ? 'Independent of the operator' : 'Run by the operator' };
     case 'seat_accepted': return { area: 'council', title: `Custodian ${s(f.seat)} accepted its seat` };
     case 'key_share_posted': return { area: 'council', title: `Custodian ${s(f.seat)} published its part of the disclosure key`, detail: `Key version ${s(f.epoch)}` };
     case 'network_activated': return { area: 'council', title: 'All three custodians are in place', detail: 'They made the disclosure key together. No one holds all of it' };
     case 'council_carried_over': return { area: 'council', title: 'The council moved to a new registry contract', detail: `Same three custodians and the same disclosure key, carried over from ${a(f.predecessor)}` };
-    case 'seat_carried_over': return { area: 'council', title: `${s(f.name)} keeps custodian seat ${s(f.seat)}`, detail: `${f.independent ? 'Independent of the operator' : 'Run by the operator'}. Its part of the key is unchanged (version ${s(f.epoch)})` };
+    case 'seat_carried_over': return { area: 'council', title: `${org(f.name)} keeps custodian seat ${s(f.seat)}`, detail: `${f.independent ? 'Independent of the operator' : 'Run by the operator'}. Its part of the key is unchanged (version ${s(f.epoch)})` };
     case 'resharing_started': return { area: 'council', title: 'Custodians began splitting the key again', detail: `Key version ${s(f.epoch)}` };
     case 'shares_refreshed': return { area: 'council', title: 'Each custodian has a new key share', detail: `Key version ${s(f.epoch)}. The disclosure key itself did not change` };
     case 'proposal_created': return { area: 'council', title: `Proposal #${s(f.id)} opened`, detail: proposalTitle(f.action, names) };
@@ -34,8 +37,8 @@ export function describe(e: LogEntry, names: Map<string, string>): { area: Area;
     case 'proposal_cancelled': return { area: 'council', title: `Proposal #${s(f.id)} was withdrawn` };
     case 'profile_set': return { area: 'rules', title: `The “${s(f.name)}” rule set was changed` };
     case 'country_assigned': return { area: 'rules', title: `${countryName(s(f.country))} now uses the “${s(f.profile)}” rule set` };
-    case 'requester_accredited': return { area: 'authority', title: `${s(f.name)} was approved to file warrants`, detail: `${KIND_NAMES[Number(f.kind)] ?? 'Authority'}, ${countryName(s(f.country))}` };
-    case 'requester_carried_over': return { area: 'authority', title: `${s(f.name)} keeps its approval to file warrants`, detail: `${KIND_NAMES[Number(f.kind)] ?? 'Authority'}, ${countryName(s(f.country))}. Approved by the custodians on ${unixDate(Number(f.accredited_at))}, carried over from the earlier registry` };
+    case 'requester_accredited': return { area: 'authority', title: `${org(f.name)} was approved to file warrants`, detail: `${KIND_NAMES[Number(f.kind)] ?? 'Authority'}, ${countryName(s(f.country))}` };
+    case 'requester_carried_over': return { area: 'authority', title: `${org(f.name)} keeps its approval to file warrants`, detail: `${KIND_NAMES[Number(f.kind)] ?? 'Authority'}, ${countryName(s(f.country))}. Approved by the custodians on ${unixDate(Number(f.accredited_at))}, carried over from the earlier registry` };
     case 'requester_suspended': return { area: 'authority', title: `${who(f.requester)} was suspended`, detail: s(f.reason) };
     case 'warrant_filed': {
       const p = periodOf({ from: Number(f.from), to: Number(f.to) });
@@ -93,10 +96,10 @@ export function proposalTitle(action: unknown, names = new Map<string, string>()
   const [tag, v] = actionParts(action);
   const n = (v[0] ?? {}) as Fields;
   switch (tag) {
-    case 'AccreditRequester': return `Approve ${s(((v[1] ?? {}) as Fields).name)} to file warrants`;
+    case 'AccreditRequester': return `Approve ${org(((v[1] ?? {}) as Fields).name)} to file warrants`;
     case 'SetProfile': return `Change the “${s(v[0])}” rule set`;
     case 'AssignCountry': return `Use the “${s(v[1])}” rule set in ${theCountry(s(v[0]))}`;
-    case 'ReplaceCustodian': return `Give custodian seat ${s(n.seat)} to ${s(n.name) || names.get(s(n.account)) || a(n.account)}`;
+    case 'ReplaceCustodian': return `Give custodian seat ${s(n.seat)} to ${n.name ? org(n.name) : (names.get(s(n.account)) ?? a(n.account))}`;
     case 'RefreshShares': return 'Refresh the key shares';
     default: return tag || 'Proposal';
   }
@@ -121,7 +124,8 @@ export function proposalMeaning(action: unknown, seats: { seat: number; custodia
     case 'ReplaceCustodian': {
       const n = (v[0] ?? {}) as Fields;
       const now = seats.find((x) => x.seat === Number(n.seat))?.custodian?.name;
-      return [`${now && now !== s(n.name) ? `${now} would leave the council. ` : ''}The key is then split again between the new three. ${n.independent ? 'The new custodian is independent of the operator.' : 'The new custodian is run by the operator.'}`];
+      const shown = now ? shownOrgName(now) : undefined;
+      return [`${shown && now !== s(n.name) ? `${shown} would leave the council. ` : ''}The key is then split again between the new three. ${n.independent ? 'The new custodian is independent of the operator.' : 'The new custodian is run by the operator.'}`];
     }
     case 'RefreshShares': return ['Each custodian gets a new key share, so an old one is useless. Balances and the disclosure key stay the same.'];
     default: return [];

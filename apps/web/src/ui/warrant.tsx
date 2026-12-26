@@ -5,7 +5,10 @@
 import type { ReactNode } from 'react';
 import type { Council, Warrant } from '../lib/queries';
 import { dateTime, date, periodOf, plural, short, unixDate, unixDateTime } from '../lib/format';
+import { shownOrgName } from '../lib/names';
 import { AccountLink, Addr, Icon, KV, Row, Seats, Table, Term, Track, type TrackStep, TxLink, WarrantTag } from './kit';
+
+const authorityName = (name: string | undefined, fallback: string) => (name ? shownOrgName(name) : fallback);
 
 export const KIND_LABEL: Record<Warrant['kind'], string> = {
   tax_authority: 'Tax authority',
@@ -14,7 +17,10 @@ export const KIND_LABEL: Record<Warrant['kind'], string> = {
   law_enforcement: 'Law enforcement',
 };
 
-export const seatName = (council: Council | undefined, seat: number) => council?.seats.find((s) => s.seat === seat)?.custodian?.name ?? `Custodian ${seat}`;
+export const seatName = (council: Council | undefined, seat: number) => {
+  const name = council?.seats.find((s) => s.seat === seat)?.custodian?.name;
+  return name ? shownOrgName(name) : `Custodian ${seat}`;
+};
 
 /** The named account, or undefined while it is hidden. */
 export const accountOf = (w: Pick<Warrant, 'subject' | 'revealed'>) => w.subject.named ?? w.revealed;
@@ -28,7 +34,7 @@ export function Who({ w }: { w: Warrant }) {
 export function WarrantRow({ w, to }: { w: Warrant; to: string }) {
   const p = periodOf(w);
   return (
-    <Row icon="doc" to={to} title={<>#{w.id} {w.requesterName ?? 'An authority'}</>} right={<><Seats votes={w.votes} /><WarrantTag status={w.status} /></>}>
+    <Row icon="doc" to={to} title={<>#{w.id} {authorityName(w.requesterName, 'An authority')}</>} right={<><Seats votes={w.votes} /><WarrantTag status={w.status} /></>}>
       {KIND_LABEL[w.kind]}. Asks for {p.from} to {p.to} ({plural(p.days, 'day')}). Account <Who w={w} />{w.reference && <>. Reference {w.reference}</>}
     </Row>
   );
@@ -88,7 +94,7 @@ export function WarrantPaper({ w }: { w: Warrant }) {
   const id = accountOf(w);
   return (
     <Paper
-      number={w.id} filed={date(w.filedAt)} authority={w.requesterName ?? 'An approved authority'} kind={KIND_LABEL[w.kind]} {...p} reference={w.reference} docHash={w.docHash}
+      number={w.id} filed={date(w.filedAt)} authority={authorityName(w.requesterName, 'An approved authority')} kind={KIND_LABEL[w.kind]} {...p} reference={w.reference} docHash={w.docHash}
       account={id ? <code>{id}</code> : <span className="hid"><Icon name="lock" size={15} />an account that is hidden for now</span>}
       told={!w.subject.sealed ? 'When filed' : w.revealed ? 'Told after a delay' : `Due ${unixDate(w.embargoUntil)}`}
     />
@@ -119,7 +125,7 @@ export function Decisions({ w, council, mine }: { w: Warrant; council?: Council;
 /** Every recorded step with its public proof, and the technical references. */
 export function OnRecord({ w, council }: { w: Warrant; council?: Council }) {
   const steps: { at: string; what: string; tx?: string }[] = [
-    { at: w.filedAt, what: `Filed by ${w.requesterName ?? 'the authority'}`, tx: w.filedTx },
+    { at: w.filedAt, what: `Filed by ${authorityName(w.requesterName, 'the authority')}`, tx: w.filedTx },
     ...w.votes.map((v) => ({ at: v.at, what: `${seatName(council, v.seat)} ${v.approve ? 'approved' : 'refused'}` })),
     ...w.attestations.map((x) => ({ at: x.at, what: `${seatName(council, x.seat)} supplied its part for ${plural(x.eventCount, 'payment')}`, tx: x.tx })),
     ...w.refusals.map((r) => ({ at: r.at, what: `${seatName(council, r.seat)}’s node refused to open the records. ${[r.reason, r.note].filter(Boolean).join('. ')}` })),

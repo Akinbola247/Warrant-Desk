@@ -67,6 +67,8 @@ jobs:
       - run: pnpm --filter @warrant-desk/sdk test
       - run: pnpm --filter @warrant-desk/chain test
       - run: pnpm --filter custodian-node test
+      - run: pnpm --filter @warrant-desk/client test
+      - run: pnpm --filter @warrant-desk/server test
 
   api:
     name: API (vitest, Postgres)

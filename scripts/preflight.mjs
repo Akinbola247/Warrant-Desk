@@ -58,7 +58,7 @@ try {
   const c = await get(`${API}/public/council`);
   line(c.phase === 'active' ? 'ok' : 'fail', 'Council', `phase ${c.phase}, epoch ${c.epoch}`);
   for (const s of c.seats) {
-    const who = `Seat ${s.seat}${s.custodian?.independent ? ' (independent)' : ' (not independent)'}`;
+    const who = `Seat ${s.seat}${s.custodian?.independent ? ' (independence flag recorded)' : ' (independence flag not recorded)'}`;
     if (!s.custodian?.accepted) { line('fail', who, 'not accepted'); continue; }
     if (!s.nodeUrl) { line('fail', who, 'no node registered'); continue; }
     try {
@@ -72,7 +72,7 @@ try {
   }
   const independent = c.seats.filter((s) => s.custodian?.independent).length;
   if (c.seats.every((s) => s.custodian?.account && s.custodian.account === c.seats[0].custodian.account)) line('warn', 'Seats', 'all seats are held by one account');
-  line('ok', 'Independent seats', `${independent} of ${c.seats.length}`);
+  line('ok', 'Seats with the independence flag recorded', `${independent} of ${c.seats.length}. The flag is the public on-chain record. On the live site the team runs all three nodes.`);
 } catch (e) {
   line('fail', 'Council', e.message);
 }
@@ -81,7 +81,7 @@ try {
 try {
   const { requesters } = await get(`${API}/public/requesters`);
   const active = requesters.filter((r) => r.status === 'active');
-  line(active.length ? 'ok' : 'warn', 'Accredited authorities', active.length ? active.map((r) => `${r.name} (${r.kind}, ${r.country})`).join('; ') : 'none: no warrant can be filed');
+  line(active.length ? 'ok' : 'warn', 'Accredited authorities', active.length ? active.map((r) => `${/\(test\)/i.test(r.name) ? r.name : `${r.name} (test)`} (${r.kind}, ${r.country})`).join('; ') : 'none: no warrant can be filed');
 } catch (e) {
   line('warn', 'Accredited authorities', e.message);
 }

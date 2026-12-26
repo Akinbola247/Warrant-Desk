@@ -13,28 +13,48 @@ It is built on the OpenZeppelin confidential token (`stellar-confidential` v0.8.
 
 **Try it:** the live site is [warrant-desk.fly.dev](https://warrant-desk.fly.dev), with three custodian nodes running. One confidential payment and one finished warrant are already on that site: the payment is [611dce15…](https://stellar.expert/explorer/testnet/tx/611dce15c1e99e8b84bb858e42598ddacb432e3ede195e3ff3fe86c9bb2e75a6), and [warrant #1](https://warrant-desk.fly.dev/public/warrants/1) shows the filing, both votes and the disclosure. The transaction hashes are in [Proof on Stellar](#proof-on-stellar). To play every role yourself (operator, custodians, an authority and account holders), run the whole system on your own machine with one script: see [Run it yourself](#run-it-yourself). A local copy starts with no filed warrant; those steps need a passkey. To build on it, start at [For developers](#for-developers-warrant-desk-in-your-product).
 
+## How to run
+
+Judges can check the live system without an account. This reads public endpoints and changes nothing:
+
+```sh
+API=https://warrant-desk.fly.dev/api WEB=https://warrant-desk.fly.dev DEPLOYMENT=production node scripts/preflight.mjs
+curl https://warrant-desk-node-1.fly.dev/status
+```
+
+To run the whole system from a clone:
+
+```sh
+git clone https://github.com/Akinbola247/Warrant-Desk.git warrant-desk && cd warrant-desk
+scripts/local.sh setup
+scripts/local.sh start
+```
+
+Then open http://localhost:5179. The longer path, including the passkey steps, is in [Run it yourself](#run-it-yourself).
+
 ## Contents
 
-1. [The solutions at a glance](#the-solutions-at-a-glance)
-2. [Proof on Stellar](#proof-on-stellar)
-3. [Each solution in more detail](#each-solution-in-more-detail)
-4. [Who it is for and who pays](#who-it-is-for-and-who-pays)
-5. [For developers](#for-developers-warrant-desk-in-your-product)
-6. [Run it yourself](#run-it-yourself)
-7. [Parties](#parties)
-8. [System overview](#system-overview)
-9. [On-chain contracts](#on-chain-contracts)
-10. [Off-chain services](#off-chain-services)
-11. [Key flows](#key-flows)
-12. [Cryptography](#cryptography)
-13. [Trust model](#trust-model)
-14. [Known limitations](#known-limitations)
-15. [Repository layout](#repository-layout)
-16. [Development](#development)
-17. [Testnet deployment](#testnet-deployment)
-18. [Live deployment](#live-deployment)
-19. [Status](#status)
-20. [License](#license)
+1. [How to run](#how-to-run)
+2. [The solutions at a glance](#the-solutions-at-a-glance)
+3. [Proof on Stellar](#proof-on-stellar)
+4. [Each solution in more detail](#each-solution-in-more-detail)
+5. [Who it is for and who pays](#who-it-is-for-and-who-pays)
+6. [For developers](#for-developers-warrant-desk-in-your-product)
+7. [Run it yourself](#run-it-yourself)
+8. [Parties](#parties)
+9. [System overview](#system-overview)
+10. [On-chain contracts](#on-chain-contracts)
+11. [Off-chain services](#off-chain-services)
+12. [Key flows](#key-flows)
+13. [Cryptography](#cryptography)
+14. [Trust model](#trust-model)
+15. [Known limitations](#known-limitations)
+16. [Repository layout](#repository-layout)
+17. [Development](#development)
+18. [Testnet deployment](#testnet-deployment)
+19. [Live deployment](#live-deployment)
+20. [Status](#status)
+21. [License](#license)
 
 ## The solutions at a glance
 
@@ -814,6 +834,7 @@ GitHub Actions runs the contract, web, library and API suites on every push and 
 pnpm install
 
 # Contracts (needs Rust with the wasm32v1-none target, and stellar-cli 25.2 or later)
+# cargo test copies contracts/wasm/wd_account.wasm into the path the factory tests read.
 cd contracts && cargo test && stellar contract build && cd ..
 
 # Libraries and services

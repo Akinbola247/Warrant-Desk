@@ -1,6 +1,6 @@
 import { useCouncil, useProposals } from '../../lib/queries';
 import { proposalMeaning, proposalStage, proposalTitle } from '../../lib/describe';
-import { useNames } from '../../lib/names';
+import { shownOrgName, useNames } from '../../lib/names';
 import { AccountLink, Await, Empty, Head, KV, Note, Row, Rows, Sec, Table, Tag, Term } from '../../ui/kit';
 
 export default function CouncilPage() {
@@ -17,13 +17,13 @@ export default function CouncilPage() {
             <>
               {c.phase === 'forming' && <Note tone="info" title={left ? `${['No', 'One', 'Two', 'Three'][left]} seat${left === 1 ? ' is' : 's are'} still empty` : 'The custodians are making the key'}>Warrants cannot be decided until all three custodians are in place and have made the key together.</Note>}
               {c.phase === 'resharing' && <Note tone="info" title="The key is being split again">Warrants can still be filed. Records can be opened again when every custodian has its new share.</Note>}
-              <Note tone="info" title="Who runs the nodes on the live site">The team runs all three custodian nodes. The independence column is the flag recorded when each seat was filled. That flag cannot be changed later. A later council can replace a seat with an organization that is independent of the operator.</Note>
+              <Note tone="info" title="Who runs the nodes on the live site">The team runs all three custodian nodes. The names are the names recorded for this test, not separate outside organizations. The independence column is the flag recorded when each seat was filled. That flag cannot be changed later. A later council can replace a seat with an organization that is independent of the operator.</Note>
               <Table
                 cols={['Seat', 'Custodian', 'Independence', 'Status']}
                 rows={c.seats.map((s) => ({
                   key: s.seat,
                   cells: s.custodian
-                    ? [s.seat, <b>{s.custodian.name}</b>, s.custodian.independent ? 'Independent' : 'Run by the operator', s.custodian.accepted ? (s.custodian.key_share ? <Tag tone="ok">Holds a key share</Tag> : <Tag tone="info">Waiting for its key share</Tag>) : <Tag tone="warn">Has not accepted yet</Tag>]
+                    ? [s.seat, <b>{shownOrgName(s.custodian.name)}</b>, s.custodian.independent ? 'Independent' : 'Run by the operator', s.custodian.accepted ? (s.custodian.key_share ? <Tag tone="ok">Holds a key share</Tag> : <Tag tone="info">Waiting for its key share</Tag>) : <Tag tone="warn">Has not accepted yet</Tag>]
                     : [s.seat, 'Empty', '', ''],
                 }))}
                 foot="At least two of the three must be independent of the operator."
@@ -51,7 +51,7 @@ export default function CouncilPage() {
                   ['Approvals needed', '2 of 3'],
                   [<Term k="version">Key version</Term>, c.epoch],
                   c.auditorKey ? [<><Term k="dkey">Disclosure key</Term> (public half)</>, <code>{c.auditorKey}</code>] : null,
-                  ...c.seats.flatMap((s) => (s.custodian ? [[`${s.custodian.name}, account`, <AccountLink id={s.custodian.account} />] as [string, React.ReactNode], [`${s.custodian.name}, node`, <><AccountLink id={s.custodian.node} /> {s.nodeUrl && <a className="lnk" href={`${s.nodeUrl}/status`} target="_blank" rel="noreferrer">{new URL(s.nodeUrl).host}</a>}</>] as [string, React.ReactNode]] : [])),
+                  ...c.seats.flatMap((s) => (s.custodian ? [[`${shownOrgName(s.custodian.name)}, account`, <AccountLink id={s.custodian.account} />] as [string, React.ReactNode], [`${shownOrgName(s.custodian.name)}, node`, <><AccountLink id={s.custodian.node} /> {s.nodeUrl && <a className="lnk" href={`${s.nodeUrl}/status`} target="_blank" rel="noreferrer">{new URL(s.nodeUrl).host}</a>}</>] as [string, React.ReactNode]] : [])),
                 ]} />
               </details>
             </>
