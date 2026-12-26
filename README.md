@@ -4,7 +4,7 @@
 
 Warrant Desk is a compliance operator for confidential USDC on Stellar. People and businesses hold and pay in USDC whose balances and transfer amounts are encrypted on-chain, so the public cannot read them. Other products can offer the same accounts to their own users through two SDKs. Lawful access still exists, but only under these conditions:
 
-- **No single party can decrypt.** The auditor key is split 2-of-3 between independent custodians. Nobody holds it whole, the operator included.
+- **No single party can decrypt.** The auditor key is split 2-of-3 between custodians. Nobody holds it whole, the operator included. The registry requires at least two seats to be marked independent of the operator. On the live site the team runs all three nodes.
 - **Access needs a warrant.** An accredited authority files a warrant for one account over one period. Two custodians must approve it before anything is disclosed.
 - **Everything is on the record.** Warrants, votes, disclosures, refusals, rule changes and the deny list are public on-chain. Account holders are told who looked at their money, when and under what instrument. Sealed warrants are unsealed when their embargo ends.
 - **Holders never depend on the operator.** Each holder's keys come from their passkey. Their balance can be rebuilt from the chain and the public event archive.
@@ -47,7 +47,7 @@ Warrant Desk is ten pieces that work together. Each one is built and running on 
 | 3 | **Bank transfers** | People and businesses | Money in from a bank and out to a bank, through a Stellar anchor | **Home → Add money** or **Withdraw** |
 | 4 | **Identity and limits** | People and businesses | A passport-chip check with Self (or the compliance desk) that lifts the 500 USDC monthly limit | **Identity** |
 | 5 | **Lawful access by warrant** | Tax offices, regulators, courts | One account's records for one period, only after two of three custodians approve | The authority's **Warrants** page |
-| 6 | **Custodian council** | Independent custodians | One share of the key that opens records, a node that holds it, and a public vote on every warrant | The custodian's **Reviews**, **Council** and **Node** pages |
+| 6 | **Custodian council** | Custodians | One share of the key that opens records, a node that holds it, and a public vote on every warrant | The custodian's **Reviews**, **Council** and **Node** pages |
 | 7 | **The public record** | Anyone | Every warrant, vote, disclosure, refusal, block and rule, read from Stellar. No account needed | **Public record** in the site header |
 | 8 | **Sealed documents** | Everyone who handles papers | Court orders, registration papers and applications encrypted to the passkeys of the people who need them | Inside warrants, applications and verification |
 | 9 | **Developer platform** | Other products | Private USDC accounts for their own users, through a browser SDK, a server SDK, signed webhooks and a console | **Developers** in the site header, or [`/developers/docs`](https://warrant-desk.fly.dev/developers/docs) |
@@ -102,7 +102,7 @@ A legal name locks at a different moment for each kind of organization: a busine
 
 ## Who it is for and who pays
 
-**The problem.** A stablecoin with public balances shows every salary, supplier payment and savings balance to anyone. A confidential token fixes that, but a regulated issuer or operator also has to answer lawful orders. The US GENIUS Act says "A permitted payment stablecoin issuer may issue payment stablecoins only if the issuer has the technological capability to comply, and will comply, with the terms of any lawful order" (Sec. 4(a)(6)(B)). It defines a lawful order as one that requires a person "to seize, freeze, burn, or prevent the transfer of payment stablecoins" (Sec. 2(16)(A)) ([enrolled text of S.1582](https://www.govinfo.gov/content/pkg/BILLS-119s1582enr/html/BILLS-119s1582enr.htm)). In OpenZeppelin's confidential token, whoever holds the auditor key can read every balance. Lawful access then depends on trusting whoever holds that one key. Warrant Desk keeps lawful access, but only for one account and one period. It needs two of three independent custodians to approve, and every step is on the public record.
+**The problem.** A stablecoin with public balances shows every salary, supplier payment and savings balance to anyone. A confidential token fixes that, but a regulated issuer or operator also has to answer lawful orders. The US GENIUS Act says "A permitted payment stablecoin issuer may issue payment stablecoins only if the issuer has the technological capability to comply, and will comply, with the terms of any lawful order" (Sec. 4(a)(6)(B)). It defines a lawful order as one that requires a person "to seize, freeze, burn, or prevent the transfer of payment stablecoins" (Sec. 2(16)(A)) ([enrolled text of S.1582](https://www.govinfo.gov/content/pkg/BILLS-119s1582enr/html/BILLS-119s1582enr.htm)). In OpenZeppelin's confidential token, whoever holds the auditor key can read every balance. Lawful access then depends on trusting whoever holds that one key. Warrant Desk keeps lawful access, but only for one account and one period. It needs two of three custodians to approve, and every step is on the public record.
 
 **Stellar asked for this.** In the write-up of SDF's developer meeting of 6 August 2026 ([developers.stellar.org](https://developers.stellar.org/meetings/2026/08/06)), these lines appear:
 
@@ -752,11 +752,11 @@ The SDK's Poseidon2, key derivation, encryption and commitments are tested again
 |---|---|---|
 | Operator | Verify identities, deny accounts (publicly), propose changes, pay fees, delay service | Decrypt anything; file warrants; approve its own proposals; sign for any user's account; change the auditor key or proof keys |
 | One custodian | Vote, refuse, delay; decrypt nothing on its own | Disclose with one share; vote twice; change the key |
-| Two custodians | Approve a warrant or a governance action, in public and after its timelock | Act off the record without colluding: decrypting outside the protocol needs two custodians to combine shares secretly, which is why at least two must be independent of the operator and of each other |
+| Two custodians | Approve a warrant or a governance action, in public and after its timelock | Act off the record without colluding: decrypting outside the protocol needs two custodians to combine shares secretly. The registry therefore requires at least two seats to be marked independent of the operator. On the live site the team still runs all three nodes. |
 | Authority | File within its kind, about accounts verified in its country or not verified at all; read what it was disclosed | File about accounts verified in other countries; see more than the warrant's account and period; read other authorities' disclosures |
 | Holder | Hold, pay, see every warrant about them, recover without the operator | Be identified by the public from the chain (only country, tier and kind are public) |
 
-The independence rule requires at least two of three custodians to be independent of the operator. Threshold secrecy rests on those two not colluding.
+The independence rule requires at least two of three seats to be marked independent of the operator. Threshold secrecy rests on those two not colluding. On the live site the team runs all three nodes, so that mark is not yet a separate organization holding the share.
 
 ---
 
@@ -806,7 +806,7 @@ tools/bin/            pinned nargo and bb (git-ignored, project-local)
 
 ## Development
 
-[Run it yourself](#run-it-yourself) starts the whole system with `scripts/local.sh`. Its pieces can also be run on their own:
+GitHub Actions runs the contract, web, library and API suites on every push and pull request (`.github/workflows/ci.yml`). [Run it yourself](#run-it-yourself) starts the whole system with `scripts/local.sh`. Its pieces can also be run on their own:
 
 ```sh
 pnpm install

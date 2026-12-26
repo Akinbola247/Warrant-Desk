@@ -1,0 +1,99 @@
+# Runs every test suite on each push and pull request.
+# The chain, node, SDK and API suites read the development deployment on
+# Stellar testnet (deployments/testnet.json); suites that need role keys skip
+# themselves when the keys are not set, as they are not here.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    name: Contracts (cargo test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v4
+      # rust-toolchain.toml picks stable with the wasm32v1-none target.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: contracts
+      # The factory's tests deploy the account contract from its wasm. Building
+      # wasm with soroban-sdk 28 needs stellar-cli, so use the built copy in
+      # contracts/wasm, which is the one scripts/deploy-testnet.sh deploys.
+      - run: mkdir -p target/wasm32v1-none/release && cp wasm/wd_account.wasm target/wasm32v1-none/release/
+      - run: cargo test
+
+  web:
+    name: Web (typecheck and build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.4.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r --if-present typecheck
+      - run: pnpm --filter web build
+
+  libraries:
+    name: SDK, chain and nodes (vitest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.4.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @warrant-desk/sdk test
+      - run: pnpm --filter @warrant-desk/chain test
+      - run: pnpm --filter custodian-node test
+
+  api:
+    name: API (vitest, Postgres)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: wd
+          POSTGRES_DB: warrant_desk_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U wd"
+          --health-interval 2s
+          --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgres://wd@127.0.0.1:54329/warrant_desk_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.4.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter api test

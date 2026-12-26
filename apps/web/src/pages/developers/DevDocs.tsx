@@ -87,7 +87,7 @@ export default function DevDocs() {
           { key: 1, cells: [<b>The person’s screens</b>, 'Your design, your sign-up, your brand', 'Nothing: the SDK has no screens'] },
           { key: 2, cells: [<b>The money</b>, 'Never holds it, never sees amounts', 'Never holds it either: only the person’s passkey can move it'] },
           { key: 3, cells: [<b>Network fees</b>, 'None', 'Pays them'] },
-          { key: 4, cells: [<b>Limits, blocks and warrants</b>, 'Shows the notices to the person', 'Enforces them on Stellar, with independent custodians'] },
+          { key: 4, cells: [<b>Limits, blocks and warrants</b>, 'Shows the notices to the person', 'Enforces them on Stellar. Two of three custodians must approve a warrant'] },
         ]} />
         {test && <Note tone="info" title="Test mode">This Warrant Desk runs on the Stellar test network. Keys start with pk_test_ and sk_test_, and the USDC is test money with no value. Live keys are not offered yet.</Note>}
       </>
@@ -182,7 +182,7 @@ const event = verifyWebhook(rawBody, req.headers['wd-signature'], process.env.WD
         <List items={[
           <>{tiers.open ? `An account can move ${tiers.open} USDC in and ${tiers.open} USDC out each month` : 'Accounts have a monthly limit on moving money in and out'}. Private payments between accounts do not count. Identity verification, which lifts the limit, is not yet available for accounts made through apps.</>,
           'Warrant Desk’s compliance desk can block an account. A blocked account cannot send, receive, move money in or withdraw. Every block is public with its reason.',
-          <>An approved authority can file a warrant to see one account’s payments for a period. It is opened only if two of three independent custodians approve. Everything is on the <Lnk to="/public/log">public record</Lnk>.</>,
+          <>An approved authority can file a warrant to see one account’s payments for a period. It is opened only if two of three custodians approve. On the hosted site the team runs the three custodian nodes. Everything is on the <Lnk to="/public/log">public record</Lnk>.</>,
           <>You must show the person their notices: <code>account.notices()</code> in the browser, or the warrant.* and account.blocked events on your server.</>,
           'You never see balances or payment amounts. You see that an account paid another, and when, as everyone can on Stellar.',
         ]} />

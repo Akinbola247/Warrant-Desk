@@ -1,4 +1,4 @@
-import { deployment } from '@warrant-desk/chain';
+import { deployment, rpcServer } from '@warrant-desk/chain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Archive } from './archive.js';
 import { connect, migrate } from './db.js';
@@ -12,8 +12,11 @@ beforeAll(async () => {
 afterAll(() => db.end());
 
 describe('archive against testnet', () => {
-  it('stores every deployment event once, with its accounts, and resumes from the cursor', async () => {
+  it('stores every deployment event once, with its accounts, and resumes from the cursor', async (ctx) => {
     const chain = deployment('testnet');
+    // RPC keeps about seven days of events; once the deployment is older,
+    // its setup events are gone and the archive refuses to start with a hole.
+    if (chain.startLedger < (await rpcServer(chain).getHealth()).oldestLedger) ctx.skip();
     const archive = new Archive(db, chain);
     const first = await archive.sync();
     expect(first).toBeGreaterThan(0);
@@ -30,8 +33,9 @@ describe('archive against testnet', () => {
     expect(await archive.sync()).toBe(0);
   }, 300_000);
 
-  it('reads a new deployment from its first ledger, not from an earlier one\'s position', async () => {
+  it('reads a new deployment from its first ledger, not from an earlier one\'s position', async (ctx) => {
     const chain = deployment('testnet');
+    if (chain.startLedger < (await rpcServer(chain).getHealth()).oldestLedger) ctx.skip();
     const announced: string[] = [];
     const archive = new Archive(db, chain, async (events) => void announced.push(...events.map((e) => e.name)));
     await archive.sync();

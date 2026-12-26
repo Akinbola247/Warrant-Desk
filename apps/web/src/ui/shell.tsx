@@ -419,7 +419,7 @@ export function PublicShell() {
 
 const PLAIN: [IconName, string, string][] = [
   ['lock', 'Amounts are private', 'Balances and payment amounts are encrypted. The addresses of both sides are public.'],
-  ['scale', 'Access needs approval', 'An approved authority must file a warrant, and two of three independent custodians must agree.'],
+  ['scale', 'Access needs approval', 'An approved authority must file a warrant, and two of three custodians must agree.'],
   ['log', 'Every request is on record', 'Each warrant, vote and refusal is published for anyone to read.'],
 ];
 

@@ -13,7 +13,7 @@
  * stay in the page; proofs are made in the browser. Warrant Desk pays the
  * network fees, keeps the account under its policy (limits, the public deny
  * list) and opens an account's records only under a warrant two of three
- * independent custodians approve, telling the holder through `notices()`.
+ * custodians approve, telling the holder through `notices()`.
  * Neither your servers nor Warrant Desk's can move anyone's money.
  */
 import './polyfill.js';

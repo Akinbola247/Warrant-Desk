@@ -17,6 +17,7 @@ export default function CouncilPage() {
             <>
               {c.phase === 'forming' && <Note tone="info" title={left ? `${['No', 'One', 'Two', 'Three'][left]} seat${left === 1 ? ' is' : 's are'} still empty` : 'The custodians are making the key'}>Warrants cannot be decided until all three custodians are in place and have made the key together.</Note>}
               {c.phase === 'resharing' && <Note tone="info" title="The key is being split again">Warrants can still be filed. Records can be opened again when every custodian has its new share.</Note>}
+              <Note tone="info" title="Who runs the nodes on the live site">The team runs all three custodian nodes. The independence column is the flag recorded when each seat was filled. That flag cannot be changed later. A later council can replace a seat with an organization that is independent of the operator.</Note>
               <Table
                 cols={['Seat', 'Custodian', 'Independence', 'Status']}
                 rows={c.seats.map((s) => ({

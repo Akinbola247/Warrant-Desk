@@ -50,7 +50,7 @@ export default function Docs() {
   const chapters: Chapter[] = [
     { id: 'start', title: 'What Warrant Desk is', body: (
       <>
-        <p>Warrant Desk lets you hold and send USDC without showing the world how much. If an authority wants to see an account’s payments, it has to ask in public, and two of three independent custodians have to agree.</p>
+        <p>Warrant Desk lets you hold and send USDC without showing the world how much. If an authority wants to see an account’s payments, it has to ask in public, and two of three custodians have to agree. On the hosted site the team runs the three custodian nodes.</p>
         {test && <Note tone="info" title="This is a test network">Money here is test money. It has no value and cannot be cashed in.</Note>}
         <h3>Who takes part</h3>
         <Table cols={['Who', 'What they do', 'What they cannot do']} rows={[
@@ -194,7 +194,7 @@ export default function Docs() {
     ) },
     { id: 'trust', title: 'What you have to trust', body: (
       <List items={[
-        'Two custodians who secretly joined their key shares could open payments outside the process. That is why at least two must be independent of Warrant Desk.',
+        'Two custodians who secretly joined their key shares could open payments outside the process. The registry requires at least two seats to be marked independent of Warrant Desk. On the hosted site the team runs all three custodian nodes, so that mark is not yet a separate organization holding the share.',
         'The app in your browser comes from Warrant Desk. Encryption happens there, so you rely on us to send you the real app.',
         'Warrant Desk can block an account or delay its service. Every block is public, with its reason.',
         'If one custodian is offline, records can still be opened with the other two. If two are offline, they cannot.',

@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Keypair } from '@stellar/stellar-sdk';
-import { ChainError, deployment } from '@warrant-desk/chain';
+import { ChainError, deployment, rpcServer } from '@warrant-desk/chain';
 import { initCrypto } from '@warrant-desk/sdk';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { currentRound } from './dkg.js';
@@ -32,8 +32,12 @@ describe('testnet', () => {
     expect((err as ChainError).code).toBe(320);
   }, 60_000);
 
-  it('indexes the token from its first ledger', async () => {
-    const index = new EventIndex(mkdtempSync(join(tmpdir(), 'wd-index-')), net.startLedger);
+  it('indexes the token from the ledgers RPC still holds', async () => {
+    // RPC keeps about seven days of events. A node that starts after that
+    // fills the gap from its peers; this suite has no peers, so it indexes
+    // a recent window that RPC still holds.
+    const health = await rpcServer(net).getHealth();
+    const index = new EventIndex(mkdtempSync(join(tmpdir(), 'wd-index-')), Math.max(net.startLedger, health.latestLedger - 30));
     await index.sync(net);
     expect(index.state.cursor).toBeTruthy();
     expect(index.state.syncedAt).toBeGreaterThan(Date.now() / 1000 - 120);
